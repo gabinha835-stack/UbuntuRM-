@@ -1,0 +1,38 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0b101b; color: #e2e8f0; min-height: 100vh; }
+.ms-login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.ms-login-card { width: 100%; max-width: 400px; background: #131c2e; border: 1px solid rgba(0, 229, 195, 0.25); border-radius: 18px; padding: 28px; display: flex; flex-direction: column; gap: 14px; }
+.ms-badge { align-self: flex-start; font-size: 11px; font-weight: 700; color: #00e5c3; background: rgba(0, 229, 195, 0.12); border: 1px solid rgba(0, 229, 195, 0.35); padding: 4px 10px; border-radius: 999px; }
+.ms-login-card form { display: flex; flex-direction: column; gap: 10px; }
+.ms-login-card input { padding: 12px; border-radius: 10px; border: 1px solid #2a3954; background: #0b101b; color: #fff; font-size: 15px; }
+.ms-btn-teal { background: #00e5c3; color: #06211c; border: 0; padding: 10px 16px; border-radius: 10px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ms-btn-outline { background: rgba(255,255,255,0.06); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.14); padding: 9px 14px; border-radius: 10px; cursor: pointer; font-weight: 600; }
+.ms-muted { color: #94a3b8; font-size: 13px; }
+.ms-error { color: #fda4af; font-size: 13px; min-height: 16px; }
+
+.ms-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.ms-header { position: sticky; top: 0; z-index: 20; background: rgba(19, 28, 46, 0.92); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(255,255,255,0.08); padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.ms-header strong { display: block; color: #00e5c3; font-size: 16px; }
+.ms-header small { color: #94a3b8; font-size: 12px; }
+.ms-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.ms-nav-btn { background: transparent; color: #cbd5e1; border: 1px solid transparent; padding: 8px 14px; border-radius: 10px; cursor: pointer; font-weight: 600; }
+.ms-nav-btn.active { background: rgba(0, 229, 195, 0.14); border-color: rgba(0, 229, 195, 0.45); color: #00e5c3; }
+
+.ms-main { max-width: 1120px; width: 100%; margin: 0 auto; padding: 20px; }
+.ms-tab { display: none; }
+.ms-tab.active { display: block; }
+.ms-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.ms-cats, .ms-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ms-cat { background: #131c2e; color: #cbd5e1; border: 1px solid #26344d; padding: 7px 13px; border-radius: 999px; cursor: pointer; font-size: 13px; }
+.ms-cat.active { background: #00e5c3; color: #06211c; border-color: #00e5c3; font-weight: 700; }
+
+.ms-list { display: flex; flex-direction: column; gap: 8px; }
+.ms-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; background: #131c2e; border: 1px solid #22304a; border-radius: 12px; padding: 12px 16px; }
+.ms-row-main { display: flex; align-items: center; gap: 12px; cursor: pointer; flex: 1; min-width: 180px; }
+.ms-row-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.ms-mini { background: #1e293b; color: #f8fafc; border: 1px solid #334155; padding: 6px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; text-decoration: none; }
+.ms-mini.danger { background: rgba(239, 68, 68, 0.25); border-color: rgba(239, 68, 68, 0.5); color: #fecaca; }
+
+.ms-cards-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.ms-card { background: #131c2e; border: 1px solid #22304a; border-radius: 14px; padding: 18px; }
+.ms-card small { display: block; color: #94a3b8; font-size: 11px; text-transform: uppercase; margin-bottom: 6px; }

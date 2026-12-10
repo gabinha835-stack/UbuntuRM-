@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Windows 11 • MultiServer Android</title>
+  <link rel="stylesheet" href="/shared/ms-modals.css" />
+  <link rel="stylesheet" href="/ui/windows_11/styles.css" />
+</head>
+<body>
+  <!-- Win11 Lock Screen / Login -->
+  <section id="login-view" class="win-lock">
+    <div class="win-lock-card">
+      <div class="win-avatar">🖥️</div>
+      <h1 id="login-server-name">MultiServer Android</h1>
+      <p class="win-muted">Sessão protegida • Digite a senha para desbloquear a área de trabalho</p>
+      <div id="login-wifi-warning" class="ms-wifi-alert" style="display:none">
+        ⚠️ Wi-Fi aberto ou público detectado.
+      </div>
+      <form id="login-form">
+        <input id="login-password" type="password" placeholder="PIN ou Senha" required autocomplete="current-password" />
+        <button type="submit" class="win-btn-primary">Entrar</button>
+      </form>
+      <p id="login-error" class="win-error"></p>
+    </div>
+  </section>
+
+  <!-- Win11 Desktop -->
+  <div id="app-view" class="win-desktop" style="display:none">
+    <div id="app-wifi-warning" class="ms-wifi-alert" style="display:none; position:fixed; top:12px; right:12px; z-index:40; max-width:360px;">
+      ⚠️ Rede Wi-Fi pública detectada.
+    </div>
+
+    <div class="desktop-grid">
+      <button class="desk-icon" onclick="Win11App.openCategory('')"><span>💻</span><small>Este Dispositivo</small></button>
+      <button class="desk-icon" onclick="Win11App.openCategory('downloads')"><span>⬇️</span><small>Downloads</small></button>
+      <button class="desk-icon" onclick="Win11App.openCategory('documents')"><span>📄</span><small>Documentos</small></button>
+      <button class="desk-icon" onclick="Win11App.openCategory('images')"><span>🖼️</span><small>Imagens</small></button>
+      <button class="desk-icon" onclick="Win11App.openCategory('videos')"><span>🎬</span><small>Vídeos</small></button>
+      <button class="desk-icon" onclick="Win11App.openCategory('audio')"><span>🎵</span><small>Áudios</small></button>
+    </div>
+
+    <!-- File Explorer Window -->
+    <section class="explorer-window" id="explorer-win">
+      <div class="win-titlebar">
+        <div class="win-title-left">📁 Explorador de Arquivos — <span id="win-server-label">MultiServer</span></div>
+        <div class="win-controls">
+          <button class="win-ctrl" onclick="Win11App.toggleStart(false)">—</button>
+          <button class="win-ctrl close" id="btn-logout" title="Encerrar Sessão">⏻</button>
+        </div>
+      </div>
+
+      <div class="win-ribbon">
+        <button class="win-tool" id="btn-back">⬅ Voltar</button>
+        <button class="win-tool" id="btn-new-folder">📁+ Nova Pasta</button>
+        <label class="win-tool primary">
+          ⬆ Enviar Arquivo
+          <input id="file-upload" type="file" multiple hidden />
+        </label>
+        <input id="search-box" type="search" class="win-search" placeholder="Pesquisar arquivos..." />
+      </div>
+      <div id="upload-status" class="win-upload-bar"></div>
+
+      <div class="explorer-body">
+        <aside class="win-sidebar">
+          <div class="side-section">Acesso Rápido</div>
+          <button class="side-item active" data-cat="">🏠 Pastas</button>
+          <button class="side-item" data-cat="downloads">⬇️ Downloads</button>
+          <button class="side-item" data-cat="documents">📄 Documentos</button>
+          <button class="side-item" data-cat="images">🖼️ Imagens</button>
+          <button class="side-item" data-cat="videos">🎬 Vídeos</button>
+          <button class="side-item" data-cat="audio">🎵 Áudios</button>
+          <div class="side-section" style="margin-top:16px">Servidor</div>
+          <div class="side-info" id="win-side-info">Carregando...</div>
+        </aside>
+
+        <main class="win-content">
+          <div class="shared-banner">
+            <strong id="win-path-banner">Área de Arquivos Compartilhados</strong>
+            <span id="shared-count">0 itens</span>
+          </div>
+          <div id="win-file-list" class="win-file-list"></div>
+        </main>
+      </div>
+    </section>
+
+    <!-- Start Menu Popup -->
+    <div id="start-menu" class="start-menu">
+      <div class="start-head">
+        <strong>Menu Iniciar</strong>
+        <span class="win-muted" id="start-server-meta">ONLINE</span>
+      </div>
+      <div class="start-pins">
+        <button class="pin-tile" onclick="Win11App.openCategory(''); Win11App.toggleStart(false);"><span>📁</span><small>Pastas</small></button>
+        <button class="pin-tile" onclick="Win11App.openCategory('downloads'); Win11App.toggleStart(false);"><span>⬇️</span><small>Downloads</small></button>
+        <button class="pin-tile" onclick="Win11App.openCategory('documents'); Win11App.toggleStart(false);"><span>📄</span><small>Documentos</small></button>
+        <button class="pin-tile" onclick="Win11App.openCategory('images'); Win11App.toggleStart(false);"><span>🖼️</span><small>Imagens</small></button>
+        <button class="pin-tile" onclick="Win11App.openCategory('videos'); Win11App.toggleStart(false);"><span>🎬</span><small>Vídeos</small></button>
+        <button class="pin-tile" onclick="Win11App.openCategory('audio'); Win11App.toggleStart(false);"><span>🎵</span><small>Áudios</small></button>
+      </div>
+      <div class="start-footer">
+        <span id="start-user-label">Sessão Autenticada</span>
+        <button class="win-btn-primary" onclick="MSClient.logout()">Desconectar</button>
+      </div>
+    </div>
+
+    <!-- Centered Taskbar -->
+    <footer class="win-taskbar">
+      <div class="taskbar-center">
+        <button id="btn-start" class="tb-btn start-btn" title="Iniciar">⊞</button>
+        <button class="tb-btn active" onclick="Win11App.openCategory('')" title="Explorador de Arquivos">📁</button>
+        <button class="tb-btn" onclick="Win11App.openCategory('images')" title="Imagens">🖼️</button>
+        <button class="tb-btn" onclick="Win11App.openCategory('audio')" title="Músicas">🎵</button>
+      </div>
+      <div class="taskbar-tray">
+        <span id="tray-ip">Wi-Fi</span>
+        <span id="tray-clock">00:00</span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="ms-modal" class="ms-modal-backdrop">
+    <div class="ms-modal-card">
+      <div class="ms-modal-header">
+        <span id="ms-modal-title">Visualização</span>
+        <button class="ms-modal-close" onclick="MSClient.closeModal()">Fechar</button>
+      </div>
+      <div id="ms-modal-body" class="ms-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/shared/ms-client.js"></script>
+  <script src="/ui/windows_11/app.js"></script>
+</body>
+</html>

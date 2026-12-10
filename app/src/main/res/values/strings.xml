@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">MultiServer Android</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Painel</string>
+    <string name="nav_files">Arquivos</string>
+    <string name="nav_interfaces">Interfaces</string>
+    <string name="nav_settings">Ajustes</string>
+
+    <!-- Dashboard -->
+    <string name="status_online">ONLINE</string>
+    <string name="status_offline">OFFLINE</string>
+    <string name="btn_start_server">START SERVER</string>
+    <string name="btn_stop_server">STOP SERVER</string>
+    <string name="btn_copy_address">Copiar endereço</string>
+    <string name="address_copied">Endereço copiado para a área de transferência</string>
+    <string name="label_local_ip">IP Local</string>
+    <string name="label_port">Porta</string>
+    <string name="label_full_url">Endereço no navegador</string>
+    <string name="label_connected_devices">Dispositivos conectados</string>
+    <string name="label_uptime">Tempo de atividade</string>
+    <string name="label_qr_code">QR Code de acesso rápido</string>
+    <string name="public_wifi_warning_title">Aviso de Rede Wi-Fi Aberta / Pública</string>
+    <string name="public_wifi_warning_body">A rede atual parece ser aberta ou pública. Mantenha uma senha forte ativa e desconecte sessões desconhecidas.</string>
+    <string name="notification_channel_name">Servidor HTTP MultiServer</string>
+    <string name="notification_channel_desc">Mantém o servidor HTTP ativo em segundo plano</string>
+
+    <!-- File Manager -->
+    <string name="files_import">Importar</string>
+    <string name="files_new_folder">Nova pasta</string>
+    <string name="files_empty_dir">Esta pasta está vazia.</string>
+
+    <!-- Interfaces -->
+    <string name="interfaces_title">INTERFACES</string>
+    <string name="interfaces_subtitle">Escolha a aparência exibida no navegador</string>
+</resources>

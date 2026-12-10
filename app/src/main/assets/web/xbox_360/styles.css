@@ -1,0 +1,55 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: radial-gradient(circle at 50% 0%, #3d424a, #212429 70%);
+  color: #f3f4f6;
+  min-height: 100vh;
+}
+.x360-login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.x360-login-box { width: 100%; max-width: 400px; background: #2c3037; border: 2px solid #52b043; border-radius: 10px; padding: 28px; text-align: center; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+.x360-orb { width: 64px; height: 64px; margin: 0 auto; border-radius: 50%; background: radial-gradient(circle, #9ce62b, #107c10); display: flex; align-items: center; justify-content: center; font-size: 28px; color: #fff; box-shadow: 0 0 24px rgba(139, 209, 0, 0.5); }
+.x360-login-box form { display: flex; flex-direction: column; gap: 10px; }
+.x360-login-box input { padding: 11px; background: #1d2024; border: 1px solid #4b5563; color: #fff; border-radius: 4px; }
+.x-btn-green { background: linear-gradient(180deg, #6cc644, #107c10); color: #fff; border: 0; padding: 10px 16px; border-radius: 4px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.x-btn-gray { background: #3f454e; color: #e5e7eb; border: 1px solid #57606c; padding: 9px 14px; border-radius: 4px; font-weight: 600; cursor: pointer; }
+.x-muted { color: #cbd5e1; font-size: 13px; }
+.x-error { color: #fca5a5; font-size: 13px; min-height: 16px; }
+
+.x360-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.x360-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 24px; background: rgba(24, 27, 31, 0.85); border-bottom: 2px solid #4b525c; }
+.x-brand { display: flex; align-items: center; gap: 10px; }
+.x-ring { width: 22px; height: 22px; border-radius: 50%; border: 4px solid #8bd100; box-shadow: 0 0 12px #8bd100; }
+.x-brand strong { display: block; font-size: 15px; }
+.x-brand small { color: #9ce62b; font-size: 12px; }
+
+.x-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.x-tab { background: transparent; color: #d1d5db; border: 0; border-bottom: 3px solid transparent; padding: 8px 14px; font-size: 15px; font-weight: 600; cursor: pointer; transition: all 0.25s; }
+.x-tab.active, .x-tab:hover { color: #fff; border-bottom-color: #8bd100; }
+
+.x-stage { width: 100%; max-width: 1140px; margin: 0 auto; padding: 24px; flex: 1; overflow-x: hidden; }
+.x-panel { display: none; }
+.x-panel.active { display: block; animation: slideHorizon 0.28s ease-out; }
+@keyframes slideHorizon { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: translateX(0); } }
+
+.x-tiles-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.x-tile { padding: 22px; border-radius: 4px; min-height: 150px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; border: 2px solid rgba(255,255,255,0.12); }
+.x-tile:hover { transform: scale(1.025); box-shadow: 0 0 0 3px #8bd100; }
+.x-tile.hero { grid-column: span 2; background: linear-gradient(135deg, #107c10, #2ea043); }
+.x-tile.green { background: linear-gradient(135deg, #1c8c1c, #52b043); }
+.x-tile.green-dark { background: linear-gradient(135deg, #0d5a0d, #166f16); }
+.x-tile.slate { background: linear-gradient(135deg, #373c44, #4d535e); }
+.tile-tag { font-size: 11px; font-weight: 800; letter-spacing: 0.8px; color: #dcfce7; }
+.tile-icon { font-size: 32px; }
+
+.x-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.x-bar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.x-list { display: flex; flex-direction: column; gap: 8px; }
+.x-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; background: #2c3138; border-left: 4px solid #52b043; padding: 12px 16px; border-radius: 4px; }
+.x-row-main { display: flex; align-items: center; gap: 12px; cursor: pointer; flex: 1; min-width: 180px; }
+.x-row-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.x-mini { background: #434954; color: #fff; border: 0; padding: 6px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; text-decoration: none; }
+.x-mini.danger { background: #991b1b; }
+
+@media (max-width: 680px) {
+  .x-tile.hero { grid-column: span 1; }
+}

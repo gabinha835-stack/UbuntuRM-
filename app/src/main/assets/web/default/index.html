@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MultiServer Android • Painel Web</title>
+  <link rel="stylesheet" href="/shared/ms-modals.css" />
+  <link rel="stylesheet" href="/ui/default/styles.css" />
+</head>
+<body>
+  <section id="login-view" class="ms-login">
+    <div class="ms-login-card">
+      <div class="ms-badge">ONLINE • PORTA PROTEGIDA</div>
+      <h1 id="login-server-name">MultiServer Android</h1>
+      <p class="ms-muted">Autentique-se com a senha do servidor para gerenciar e baixar arquivos.</p>
+      <div id="login-wifi-warning" class="ms-wifi-alert" style="display:none">
+        ⚠️ Rede Wi-Fi pública ou aberta detectada.
+      </div>
+      <form id="login-form">
+        <input id="login-password" type="password" placeholder="Senha do servidor" required autocomplete="current-password" />
+        <button type="submit" class="ms-btn-teal">Acessar Painel</button>
+      </form>
+      <p id="login-error" class="ms-error"></p>
+    </div>
+  </section>
+
+  <div id="app-view" class="ms-shell" style="display:none">
+    <header class="ms-header">
+      <div>
+        <strong id="hdr-name">MultiServer Android</strong>
+        <small id="hdr-sub">Servidor HTTP Portátil</small>
+      </div>
+      <nav class="ms-nav">
+        <button class="ms-nav-btn active" data-tab="files">Painel de Arquivos</button>
+        <button class="ms-nav-btn" data-tab="info">Informações do Servidor</button>
+        <button class="ms-nav-btn" data-tab="settings">Configurações</button>
+      </nav>
+      <button id="btn-logout" class="ms-btn-outline">Encerrar Sessão</button>
+    </header>
+
+    <div id="app-wifi-warning" class="ms-wifi-alert" style="display:none; margin:12px 20px 0;">
+      ⚠️ Servidor ativo em Wi-Fi aberto ou público. Mantenha sua senha segura.
+    </div>
+
+    <main class="ms-main">
+      <!-- FILES PANEL -->
+      <section id="tab-files" class="ms-tab active">
+        <div class="ms-toolbar">
+          <div class="ms-cats">
+            <button class="ms-cat active" data-cat="">Pastas</button>
+            <button class="ms-cat" data-cat="downloads">Downloads</button>
+            <button class="ms-cat" data-cat="documents">Documentos</button>
+            <button class="ms-cat" data-cat="images">Imagens</button>
+            <button class="ms-cat" data-cat="videos">Vídeos</button>
+            <button class="ms-cat" data-cat="audio">Áudios</button>
+          </div>
+          <div class="ms-actions">
+            <button id="btn-back" class="ms-btn-outline">⬅ Voltar</button>
+            <button id="btn-mkdir" class="ms-btn-outline">+ Nova Pasta</button>
+            <label class="ms-btn-teal">⬆ Upload <input id="file-upload" type="file" multiple hidden /></label>
+          </div>
+        </div>
+        <div id="ms-current-path" class="ms-muted" style="margin-bottom:8px;">Raiz do servidor</div>
+        <div id="ms-upload-status" class="ms-muted" style="margin-bottom:10px;"></div>
+        <div id="ms-file-list" class="ms-list"></div>
+      </section>
+
+      <!-- SERVER INFO -->
+      <section id="tab-info" class="ms-tab">
+        <div class="ms-cards-grid" id="ms-info-grid"></div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="ms-tab">
+        <div class="ms-card">
+          <h2>Configurações da Sessão & Permissões</h2>
+          <p class="ms-muted" style="margin:8px 0 14px;" id="ms-settings-desc"></p>
+          <button class="ms-btn-outline" onclick="MSClient.logout()">Sair e Limpar Token Local</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="ms-modal" class="ms-modal-backdrop">
+    <div class="ms-modal-card">
+      <div class="ms-modal-header">
+        <span id="ms-modal-title">Visualização</span>
+        <button class="ms-modal-close" onclick="MSClient.closeModal()">Fechar</button>
+      </div>
+      <div id="ms-modal-body" class="ms-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/shared/ms-client.js"></script>
+  <script src="/ui/default/app.js"></script>
+</body>
+</html>

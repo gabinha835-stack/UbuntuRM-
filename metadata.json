@@ -1,0 +1,6 @@
+{
+  "name": "MultiServer Android",
+  "description": "Transforme seu Android em um servidor HTTP portátil com gerenciador de arquivos SAF, múltiplas interfaces web personalizáveis e autenticação por sessão.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

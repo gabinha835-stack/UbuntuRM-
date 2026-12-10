@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Google Style • MultiServer Android</title>
+  <link rel="stylesheet" href="/shared/ms-modals.css" />
+  <link rel="stylesheet" href="/ui/google_style/styles.css" />
+</head>
+<body>
+  <section id="login-view" class="g-login">
+    <div class="g-login-card">
+      <div class="g-logo"><span class="b">M</span><span class="r">u</span><span class="y">l</span><span class="b">t</span><span class="g">i</span><span class="r">S</span>erver</div>
+      <h1 id="login-server-name">Fazer login</h1>
+      <p class="g-muted">Use a senha do MultiServer Android para acessar seus arquivos</p>
+      <div id="login-wifi-warning" class="ms-wifi-alert" style="display:none; color:#92400e; background:#fef3c7;">
+        ⚠️ Rede Wi-Fi pública ou aberta detectada.
+      </div>
+      <form id="login-form">
+        <input id="login-password" type="password" placeholder="Digite sua senha" required />
+        <button type="submit" class="g-btn-blue">Próxima</button>
+      </form>
+      <p id="login-error" class="g-error"></p>
+    </div>
+  </section>
+
+  <div id="app-view" class="g-shell" style="display:none">
+    <header class="g-topbar">
+      <div class="g-brand">
+        <span class="g-drive-dot"></span>
+        <strong id="g-server-title">MultiServer Drive</strong>
+      </div>
+      <div class="g-search-wrap">
+        <span>🔍</span>
+        <input id="g-search" type="search" placeholder="Pesquisar no servidor..." />
+      </div>
+      <div class="g-top-actions">
+        <button id="btn-app-grid" class="g-icon-btn" title="Aplicativos">⋮⋮⋮</button>
+        <button id="btn-logout" class="g-btn-outline">Sair</button>
+      </div>
+    </header>
+
+    <div id="g-app-launcher" class="g-launcher">
+      <button class="g-app-tile" onclick="GoogleApp.openCategory('')"><span>📁</span><small>Pastas</small></button>
+      <button class="g-app-tile" onclick="GoogleApp.openCategory('downloads')"><span>⬇️</span><small>Downloads</small></button>
+      <button class="g-app-tile" onclick="GoogleApp.openCategory('documents')"><span>📄</span><small>Docs</small></button>
+      <button class="g-app-tile" onclick="GoogleApp.openCategory('images')"><span>🖼️</span><small>Fotos</small></button>
+      <button class="g-app-tile" onclick="GoogleApp.openCategory('videos')"><span>🎬</span><small>Vídeos</small></button>
+      <button class="g-app-tile" onclick="GoogleApp.openCategory('audio')"><span>🎵</span><small>Música</small></button>
+    </div>
+
+    <div id="app-wifi-warning" class="ms-wifi-alert" style="display:none; margin:12px 24px 0; color:#92400e; background:#fef3c7;">
+      ⚠️ Servidor ativo em Wi-Fi público/aberto.
+    </div>
+
+    <main class="g-main">
+      <!-- Sharing Area -->
+      <section class="g-share-card">
+        <div>
+          <h2>Área de Compartilhamento</h2>
+          <p class="g-muted" id="g-share-meta">Conectado ao servidor local</p>
+        </div>
+        <div class="g-share-actions">
+          <button id="btn-back" class="g-btn-outline">⬅ Voltar</button>
+          <button id="btn-mkdir" class="g-btn-outline">+ Nova Pasta</button>
+          <label class="g-btn-blue">⬆ Enviar Arquivos <input id="file-upload" type="file" multiple hidden /></label>
+        </div>
+      </section>
+      <div id="g-upload-status" class="g-muted" style="margin-bottom:10px;"></div>
+
+      <!-- App Icons Quick Strip -->
+      <section class="g-apps-strip">
+        <button class="g-pill active" data-cat="">🏠 Tudo</button>
+        <button class="g-pill" data-cat="downloads">⬇️ Downloads</button>
+        <button class="g-pill" data-cat="documents">📄 Documentos</button>
+        <button class="g-pill" data-cat="images">🖼️ Imagens</button>
+        <button class="g-pill" data-cat="videos">🎬 Vídeos</button>
+        <button class="g-pill" data-cat="audio">🎵 Áudios</button>
+      </section>
+
+      <!-- Recent Files -->
+      <section class="g-section">
+        <h3>Arquivos Recentes</h3>
+        <div id="g-recent-strip" class="g-recent-grid"></div>
+      </section>
+
+      <!-- Main Files List -->
+      <section class="g-section">
+        <h3>Arquivos e Pastas</h3>
+        <div id="g-files-list" class="g-table"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="ms-modal" class="ms-modal-backdrop">
+    <div class="ms-modal-card">
+      <div class="ms-modal-header">
+        <span id="ms-modal-title">Visualização</span>
+        <button class="ms-modal-close" onclick="MSClient.closeModal()">Fechar</button>
+      </div>
+      <div id="ms-modal-body" class="ms-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/shared/ms-client.js"></script>
+  <script src="/ui/google_style/app.js"></script>
+</body>
+</html>

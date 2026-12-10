@@ -1,0 +1,157 @@
+/* Shared modal, dialog, toast, and file preview styles */
+.ms-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 12, 22, 0.78);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  padding: 16px;
+}
+.ms-modal-backdrop.open {
+  display: flex;
+}
+.ms-modal-card {
+  width: 100%;
+  max-width: 720px;
+  max-height: 90vh;
+  background: #121a2b;
+  color: #f1f5f9;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+.ms-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-weight: 600;
+}
+.ms-modal-close {
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.ms-modal-body {
+  padding: 18px;
+  overflow: auto;
+}
+.ms-preview-media {
+  max-width: 100%;
+  max-height: 70vh;
+  display: block;
+  margin: 0 auto;
+  border-radius: 10px;
+}
+.ms-preview-frame {
+  width: 100%;
+  height: 70vh;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+}
+.ms-preview-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  background: #0b101b;
+  padding: 14px;
+  border-radius: 10px;
+  max-height: 65vh;
+  overflow: auto;
+}
+.ms-audio-wrap {
+  padding: 24px 12px;
+  text-align: center;
+}
+.ms-audio-icon {
+  font-size: 48px;
+  margin-bottom: 14px;
+}
+.ms-wifi-alert {
+  background: rgba(255, 176, 32, 0.14);
+  border: 1px solid rgba(255, 176, 32, 0.55);
+  color: #ffd584;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.ms-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ms-dialog-input {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #0b101b;
+  color: #f8fafc;
+  font-size: 15px;
+}
+.ms-dialog-msg {
+  font-size: 14px;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+.ms-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.ms-dialog-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 13px;
+}
+.ms-dialog-btn.cancel {
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+}
+.ms-dialog-btn.confirm {
+  background: #00e5c3;
+  color: #06211c;
+}
+.ms-dialog-btn.danger {
+  background: #ef4444;
+  color: #fff;
+}
+.ms-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(0, 229, 195, 0.5);
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+  z-index: 10000;
+}
+.ms-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

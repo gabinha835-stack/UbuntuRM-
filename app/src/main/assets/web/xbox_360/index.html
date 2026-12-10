@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xbox 360 Dashboard • MultiServer Android</title>
+  <link rel="stylesheet" href="/shared/ms-modals.css" />
+  <link rel="stylesheet" href="/ui/xbox_360/styles.css" />
+</head>
+<body>
+  <section id="login-view" class="x360-login">
+    <div class="x360-login-box">
+      <div class="x360-orb">✦</div>
+      <h1 id="login-server-name">MultiServer Android</h1>
+      <p class="x-muted">Xbox 360 Dashboard • Entre com a senha do servidor</p>
+      <div id="login-wifi-warning" class="ms-wifi-alert" style="display:none">
+        ⚠️ Rede Wi-Fi pública ou aberta detectada.
+      </div>
+      <form id="login-form">
+        <input id="login-password" type="password" placeholder="Senha do servidor" required />
+        <button type="submit" class="x-btn-green">Conectar Perfil</button>
+      </form>
+      <p id="login-error" class="x-error"></p>
+    </div>
+  </section>
+
+  <div id="app-view" class="x360-shell" style="display:none">
+    <header class="x360-top">
+      <div class="x-brand">
+        <span class="x-ring"></span>
+        <div>
+          <strong id="x-server-name">MultiServer</strong>
+          <small id="x-server-addr">ONLINE</small>
+        </div>
+      </div>
+      <nav class="x-tabs" id="x-tabs">
+        <button class="x-tab active" data-tab="home">Home</button>
+        <button class="x-tab" data-tab="games">Games</button>
+        <button class="x-tab" data-tab="apps">Apps</button>
+        <button class="x-tab" data-tab="media">Media</button>
+        <button class="x-tab" data-tab="settings">Settings</button>
+      </nav>
+      <button id="btn-logout" class="x-btn-gray">Sign Out</button>
+    </header>
+
+    <div id="app-wifi-warning" class="ms-wifi-alert" style="display:none; margin: 10px 24px 0;">
+      ⚠️ Servidor ativo em rede Wi-Fi aberta/pública.
+    </div>
+
+    <main class="x-stage">
+      <!-- HOME -->
+      <section id="tab-home" class="x-panel active">
+        <div class="x-tiles-grid">
+          <div class="x-tile hero" onclick="XboxApp.switchTab('games')">
+            <span class="tile-tag">SERVIDOR ATIVO</span>
+            <h2>Explorar Pastas do Servidor</h2>
+            <p id="x-home-meta">Carregando status...</p>
+          </div>
+          <div class="x-tile green" onclick="XboxApp.openFilesCategory('downloads')">
+            <span class="tile-icon">⬇️</span>
+            <h3>Downloads</h3>
+          </div>
+          <div class="x-tile green-dark" onclick="XboxApp.switchTab('media')">
+            <span class="tile-icon">🎬</span>
+            <h3>Media Hub</h3>
+          </div>
+          <div class="x-tile slate" onclick="XboxApp.openFilesCategory('documents')">
+            <span class="tile-icon">📄</span>
+            <h3>Documentos</h3>
+          </div>
+          <div class="x-tile green" onclick="XboxApp.switchTab('apps')">
+            <span class="tile-icon">⬆️</span>
+            <h3>Upload Rápido</h3>
+          </div>
+        </div>
+      </section>
+
+      <!-- GAMES (File Explorer & APKs/Files) -->
+      <section id="tab-games" class="x-panel">
+        <div class="x-bar">
+          <h2 id="x-files-heading">Biblioteca de Arquivos & Pastas</h2>
+          <div class="x-bar-actions">
+            <button class="x-btn-gray" id="btn-back">⬅ Voltar</button>
+            <button class="x-btn-gray" id="btn-mkdir">+ Nova Pasta</button>
+            <label class="x-btn-green">⬆ Upload <input id="file-upload" type="file" multiple hidden /></label>
+          </div>
+        </div>
+        <div id="x-upload-status" class="x-muted" style="margin-bottom:10px;"></div>
+        <div id="x-files-list" class="x-list"></div>
+      </section>
+
+      <!-- APPS -->
+      <section id="tab-apps" class="x-panel">
+        <div class="x-tiles-grid">
+          <div class="x-tile green" onclick="XboxApp.openFilesCategory('')">
+            <span class="tile-icon">📁</span>
+            <h3>File Manager</h3>
+            <p>Todas as pastas do servidor</p>
+          </div>
+          <div class="x-tile green-dark" onclick="XboxApp.openFilesCategory('downloads')">
+            <span class="tile-icon">📦</span>
+            <h3>Downloads</h3>
+            <p>Pacotes e instaladores</p>
+          </div>
+          <div class="x-tile slate" onclick="XboxApp.openFilesCategory('documents')">
+            <span class="tile-icon">📝</span>
+            <h3>Leitor de Documentos</h3>
+            <p>PDFs e textos compatíveis</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- MEDIA -->
+      <section id="tab-media" class="x-panel">
+        <div class="x-bar">
+          <h2>Media Center (Imagens, Vídeos e Áudios)</h2>
+          <div class="x-bar-actions">
+            <button class="x-btn-green" onclick="XboxApp.loadMedia('images')">🖼️ Imagens</button>
+            <button class="x-btn-green" onclick="XboxApp.loadMedia('videos')">🎬 Vídeos</button>
+            <button class="x-btn-green" onclick="XboxApp.loadMedia('audio')">🎵 Áudios</button>
+          </div>
+        </div>
+        <div id="x-media-list" class="x-list"></div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="x-panel">
+        <div class="x-tiles-grid">
+          <div class="x-tile slate">
+            <span class="tile-tag">CONEXÃO</span>
+            <h3>Informações do Servidor</h3>
+            <p id="x-settings-info"></p>
+          </div>
+          <div class="x-tile green-dark" onclick="MSClient.logout()">
+            <span class="tile-icon">🔒</span>
+            <h3>Encerrar Sessão</h3>
+            <p>Desconecta este navegador do servidor</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="ms-modal" class="ms-modal-backdrop">
+    <div class="ms-modal-card">
+      <div class="ms-modal-header">
+        <span id="ms-modal-title">Visualização</span>
+        <button class="ms-modal-close" onclick="MSClient.closeModal()">Fechar</button>
+      </div>
+      <div id="ms-modal-body" class="ms-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/shared/ms-client.js"></script>
+  <script src="/ui/xbox_360/app.js"></script>
+</body>
+</html>

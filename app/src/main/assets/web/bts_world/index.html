@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BTS WORLD • MultiServer Android</title>
+  <link rel="stylesheet" href="/shared/ms-modals.css" />
+  <link rel="stylesheet" href="/ui/bts_world/styles.css" />
+</head>
+<body>
+  <div class="cosmos-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="stars"></div>
+  </div>
+
+  <!-- Login Gate -->
+  <section id="login-view" class="login-shell">
+    <div class="bts-login-card fade-in">
+      <div class="login-banner" style="background-image:url('/shared/bts_hero.jpg')">
+        <span class="pill-purple">BTS WORLD • PORTAL PRIVADO</span>
+      </div>
+      <div class="login-body">
+        <h1 id="login-server-name">MultiServer Android</h1>
+        <p class="muted">Insira a senha do servidor para acessar arquivos, galeria, músicas e surpresas.</p>
+        <div id="login-wifi-warning" class="ms-wifi-alert" style="display:none">
+          ⚠️ Rede Wi-Fi pública ou aberta detectada. Proteja sua sessão.
+        </div>
+        <form id="login-form">
+          <input id="login-password" type="password" placeholder="Senha de acesso" required autocomplete="current-password" />
+          <button type="submit" class="btn-purple">Entrar no Universo Roxo</button>
+        </form>
+        <p id="login-error" class="error-text"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main BTS World App -->
+  <div id="app-view" class="app-shell" style="display:none">
+    <header class="bts-header">
+      <div class="brand-wrap">
+        <span class="sparkle">✦</span>
+        <div>
+          <strong id="hdr-title">BTS WORLD</strong>
+          <small id="hdr-server">MultiServer Android</small>
+        </div>
+      </div>
+      <nav class="bts-nav" id="bts-nav">
+        <button class="nav-pill active" data-tab="home">Início</button>
+        <button class="nav-pill" data-tab="gallery">Galeria</button>
+        <button class="nav-pill" data-tab="albums">Álbuns</button>
+        <button class="nav-pill" data-tab="members">Integrantes</button>
+        <button class="nav-pill" data-tab="music">Player</button>
+        <button class="nav-pill" data-tab="messages">Mensagens</button>
+        <button class="nav-pill" data-tab="surprises">Surpresas</button>
+        <button class="nav-pill" data-tab="files">Arquivos</button>
+      </nav>
+      <button id="btn-logout" class="btn-outline-purple">Sair</button>
+    </header>
+
+    <div id="app-wifi-warning" class="ms-wifi-alert" style="display:none; margin: 12px 20px 0;">
+      ⚠️ Servidor ativo em Wi-Fi aberto/público. Evite compartilhar sua senha.
+    </div>
+
+    <main class="bts-main">
+      <!-- HOME -->
+      <section id="tab-home" class="tab-panel active fade-in">
+        <div class="hero-card">
+          <img src="/shared/bts_hero.jpg" alt="Universo Roxo" class="hero-img" />
+          <div class="hero-overlay">
+            <span class="pill-purple">PÁGINA INICIAL PERSONALIZADA</span>
+            <h1 id="home-hero-title">Borahae Universe</h1>
+            <p id="home-hero-msg"></p>
+            <div class="hero-actions">
+              <button class="btn-purple" onclick="BTSApp.switchTab('music')">Ouvir Player</button>
+              <button class="btn-glass" onclick="BTSApp.switchTab('surprises')">Abrir Surpresas</button>
+              <button class="btn-glass" onclick="BTSApp.switchTab('files')">Gerenciar Arquivos</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stats-row">
+          <div class="lilac-card">
+            <small>STATUS DO SERVIDOR</small>
+            <strong id="stat-status">ONLINE</strong>
+          </div>
+          <div class="lilac-card">
+            <small>ENDEREÇO LOCAL</small>
+            <strong id="stat-ip">-</strong>
+          </div>
+          <div class="lilac-card">
+            <small>TEMPO ATIVO</small>
+            <strong id="stat-uptime">00:00:00</strong>
+          </div>
+          <div class="lilac-card">
+            <small>DISPOSITIVOS</small>
+            <strong id="stat-devices">1</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- GALLERY -->
+      <section id="tab-gallery" class="tab-panel fade-in">
+        <div class="section-head">
+          <div>
+            <h2>Galeria de Imagens</h2>
+            <p class="muted">Imagens do servidor e espaços reservados personalizáveis.</p>
+          </div>
+          <button class="btn-purple" onclick="BTSApp.switchTab('files')">Enviar Imagens</button>
+        </div>
+        <div id="gallery-grid" class="gallery-grid"></div>
+      </section>
+
+      <!-- ALBUMS -->
+      <section id="tab-albums" class="tab-panel fade-in">
+        <div class="section-head">
+          <div>
+            <h2>Área de Álbuns</h2>
+            <p class="muted">Coleções visuais com espaços reservados para suas capas e arquivos pessoais.</p>
+          </div>
+        </div>
+        <div id="albums-grid" class="albums-grid"></div>
+      </section>
+
+      <!-- MEMBERS -->
+      <section id="tab-members" class="tab-panel fade-in">
+        <div class="section-head">
+          <div>
+            <h2>Área de Integrantes</h2>
+            <p class="muted">Espaços reservados em tema roxo e lilás para adicionar perfis e fotos.</p>
+          </div>
+        </div>
+        <div id="members-grid" class="members-grid"></div>
+      </section>
+
+      <!-- MUSIC PLAYER -->
+      <section id="tab-music" class="tab-panel fade-in">
+        <div class="section-head">
+          <div>
+            <h2>Player de Música</h2>
+            <p class="muted">Reproduz áudios do servidor ou links externos adicionados por você.</p>
+          </div>
+        </div>
+        <div class="player-layout">
+          <div class="lilac-card player-deck">
+            <img src="/shared/bts_album.jpg" alt="Capa do Player" class="player-cover" />
+            <div class="player-meta">
+              <span class="pill-purple">REPRODUZINDO AGORA</span>
+              <h3 id="now-playing-title">Selecione uma faixa</h3>
+              <p id="now-playing-artist" class="muted">Áudios locais ou links externos</p>
+              <audio id="bts-audio" controls style="width:100%; margin-top:12px;"></audio>
+            </div>
+          </div>
+
+          <div class="lilac-card">
+            <h3>Adicionar Link Externo</h3>
+            <div class="inline-form">
+              <input id="ext-track-title" type="text" placeholder="Título da faixa" />
+              <input id="ext-track-artist" type="text" placeholder="Artista / Nota" />
+              <input id="ext-track-url" type="url" placeholder="https://... (link direto MP3/stream)" />
+              <button id="btn-add-track" class="btn-purple">Adicionar à Playlist</button>
+            </div>
+          </div>
+
+          <div class="lilac-card">
+            <h3>Playlist (Áudios do Servidor & Links)</h3>
+            <div id="playlist-list" class="playlist-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MESSAGES -->
+      <section id="tab-messages" class="tab-panel fade-in">
+        <div class="section-head">
+          <div>
+            <h2>Mensagens Personalizadas</h2>
+            <p class="muted">Personalize o título e a mensagem da página inicial direto no servidor.</p>
+          </div>
+        </div>
+        <div class="lilac-card form-stack">
+          <label>Título da Página Inicial</label>
+          <input id="edit-hero-title" type="text" />
+          <label>Mensagem Principal</label>
+          <textarea id="edit-hero-msg" rows="4"></textarea>
+          <label>Mensagem da Página de Surpresas</label>
+          <textarea id="edit-surprise-msg" rows="3"></textarea>
+          <button id="btn-save-bts-msg" class="btn-purple">Salvar Mensagens</button>
+          <p id="bts-save-status" class="muted"></p>
+        </div>
+      </section>
+
+      <!-- SURPRISES -->
+      <section id="tab-surprises" class="tab-panel fade-in">
+        <div class="surprise-stage">
+          <div class="surprise-card" id="surprise-box">
+            <div class="gift-glow">✨💜✨</div>
+            <h2>Página de Surpresas</h2>
+            <p class="muted">Toque abaixo para revelar a mensagem surpresa personalizada.</p>
+            <button id="btn-reveal-surprise" class="btn-purple">Abrir Cápsula Roxa</button>
+            <div id="surprise-reveal" class="surprise-reveal" style="display:none">
+              <p id="surprise-text"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FILE MANAGER -->
+      <section id="tab-files" class="tab-panel fade-in">
+        <div class="section-head">
+          <div>
+            <h2>Gerenciador de Arquivos</h2>
+            <p class="muted" id="bts-current-path">Raiz do servidor</p>
+          </div>
+          <div class="file-toolbar">
+            <button id="btn-files-back" class="btn-glass">⬅ Voltar</button>
+            <button id="btn-new-folder" class="btn-glass">+ Nova Pasta</button>
+            <label class="btn-purple upload-label">
+              ⬆ Upload
+              <input id="file-upload-input" type="file" multiple hidden />
+            </label>
+          </div>
+        </div>
+        <div class="category-chips" id="cat-chips">
+          <button class="chip active" data-cat="">Pastas</button>
+          <button class="chip" data-cat="downloads">Downloads</button>
+          <button class="chip" data-cat="documents">Documentos</button>
+          <button class="chip" data-cat="images">Imagens</button>
+          <button class="chip" data-cat="videos">Vídeos</button>
+          <button class="chip" data-cat="audio">Áudios</button>
+        </div>
+        <div id="upload-progress" class="muted" style="margin-bottom:8px;"></div>
+        <div id="files-list" class="files-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Preview / Confirm Modal -->
+  <div id="ms-modal" class="ms-modal-backdrop">
+    <div class="ms-modal-card">
+      <div class="ms-modal-header">
+        <span id="ms-modal-title">Visualização</span>
+        <button class="ms-modal-close" onclick="MSClient.closeModal()">Fechar</button>
+      </div>
+      <div id="ms-modal-body" class="ms-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/shared/ms-client.js"></script>
+  <script src="/ui/bts_world/app.js"></script>
+</body>
+</html>
