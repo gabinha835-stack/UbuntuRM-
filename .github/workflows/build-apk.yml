@@ -8,6 +8,8 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -30,3 +32,10 @@ jobs:
         with:
           name: multiserver-apk
           path: app/build/outputs/apk/debug/*.apk
+      - name: Publish APK as GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk MultiServer-debug.apk
+          gh release delete multiserver-latest --yes --cleanup-tag || true
+          gh release create multiserver-latest MultiServer-debug.apk --title "MultiServer APK (debug)" --notes "APK de teste gerado automaticamente." --target "$GITHUB_SHA"
