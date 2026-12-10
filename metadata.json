@@ -1,0 +1,6 @@
+{
+  "name": "Controle de Financiamento de Lojas",
+  "description": "Aplicativo personalizável para simular, regular e controlar parcelas de financiamento de lojas (sistemas Price e SAC) com escolha flexível de símbolo monetário, cores de tema e dados locais persistentes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
