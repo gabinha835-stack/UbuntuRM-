@@ -89,11 +89,14 @@ jobs:
         working-directory: GH3-Android-Port
         run: gradle assembleDebug
 
+      - name: Rename Android APK
+        run: cp GH3-Android-Port/app/build/outputs/apk/debug/app-debug.apk "GH3-Android-Port/guitar hero.apk"
+
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: GH3-Web-Android-APK
-          path: GH3-Android-Port/app/build/outputs/apk/debug/app-debug.apk
+          name: Guitar-Hero-3-Android-APK
+          path: "GH3-Android-Port/guitar hero.apk"
           if-no-files-found: error
 
       - name: Publish Android APK to GitHub Release
@@ -102,5 +105,5 @@ jobs:
         with:
           tag_name: gh3-win-latest
           name: GH3 Web Windows
-          files: GH3-Android-Port/app/build/outputs/apk/debug/app-debug.apk
+          files: "GH3-Android-Port/guitar hero.apk"
           fail_on_unmatched_files: true
