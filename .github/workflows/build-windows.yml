@@ -1,0 +1,33 @@
+name: Build Windows GH3
+
+on:
+  push:
+    branches: [gh3-windows]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Compilar (portátil + instalador)
+        run: npx electron-builder --win --publish never
+      - name: Listar arquivos gerados
+        shell: bash
+        run: ls -la dist/*.exe
+      - name: Publicar em Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete gh3-windows-latest --yes --cleanup-tag || true
+          gh release create gh3-windows-latest dist/*.exe \
+            --title "Guitar Hero 3 The Legend of Rock - Windows" \
+            --notes "Janela em tela cheia de https://gh3.thediaryofchris.net (uso pessoal). Portatil = abre direto; Setup = instalador." \
+            --target "$GITHUB_SHA"
