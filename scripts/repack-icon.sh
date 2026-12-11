@@ -31,6 +31,15 @@ echo "Ícones trocados: $count arquivos"
 APP_NAME="${APP_NAME:-Guitar Hero 3 The Legend of Rock}"
 python3 "$ROOT/scripts/rename-app.py" "$WORK/apk/resources.arsc" "$APP_NAME"
 
+# Intro em vídeo: página local abre primeiro e depois vai para o site
+cp "$ROOT/www/index.html" "$WORK/apk/assets/public/index.html"
+cp "$ROOT/www/intro.mp4" "$WORK/apk/assets/public/intro.mp4"
+python3 - "$WORK/apk/assets/capacitor.config.json" <<'PY'
+import json,sys
+p=sys.argv[1]; c=json.load(open(p)); c.get("server",{}).pop("url",None)
+json.dump(c,open(p,"w")); print("server.url removido:", "url" not in c.get("server",{}))
+PY
+
 # Zip: resources.arsc precisa ficar SEM compressão (exigência do Android 11+)
 ( cd "$WORK/apk" && zip -q -X -0 "$WORK/unaligned.apk" resources.arsc \
   && zip -q -X -r "$WORK/unaligned.apk" . -x resources.arsc )

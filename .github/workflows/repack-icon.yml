@@ -5,6 +5,8 @@ on:
     branches: [gh3-web]
     paths:
       - 'icons/apk/**'
+      - 'www/**'
+      - 'capacitor.config.json'
       - 'scripts/repack-icon.sh'
       - 'scripts/rename-app.py'
       - '.github/workflows/repack-icon.yml'

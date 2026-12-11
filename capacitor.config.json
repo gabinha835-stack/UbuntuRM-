@@ -3,10 +3,14 @@
   "appName": "Guitar Hero 3 The Legend of Rock",
   "webDir": "www",
   "server": {
-    "url": "https://gh3.thediaryofchris.net/index.html",
     "androidScheme": "https",
-    "allowNavigation": ["gh3.thediaryofchris.net", "*.thediaryofchris.net"],
+    "allowNavigation": [
+      "gh3.thediaryofchris.net",
+      "*.thediaryofchris.net"
+    ],
     "errorPath": "error.html"
   },
-  "android": { "backgroundColor": "#000000" }
+  "android": {
+    "backgroundColor": "#000000"
+  }
 }
