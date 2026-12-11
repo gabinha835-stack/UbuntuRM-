@@ -40,11 +40,19 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Compilar APK debug
+      - name: Cache do Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compilar APK debug (com novas tentativas se o Maven Central limitar)
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          for i in 1 2 3 4; do
+            if ./gradlew assembleDebug --console=plain; then exit 0; fi
+            echo "Tentativa $i falhou (provavel limite 429 do Maven Central). Aguardando antes de repetir..."
+            sleep $((i * 45))
+          done
+          exit 1
 
       - name: Publicar APK em Releases
         env:
