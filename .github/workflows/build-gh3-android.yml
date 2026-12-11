@@ -1,0 +1,48 @@
+name: Build GH3 Web Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - gh3-windows-port
+    paths:
+      - 'GH3-Android-Port/**'
+      - 'GH3-Windows-Port/assets/**'
+      - '.github/workflows/build-gh3-android.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Copy intro video
+        run: |
+          mkdir -p GH3-Android-Port/app/src/main/assets/media
+          cp "GH3-Windows-Port/assets/2026_12_11_11_32_37~2.mp4" "GH3-Android-Port/app/src/main/assets/media/2026_12_11_11_32_37~2.mp4"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        working-directory: GH3-Android-Port
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GH3-Web-Android-APK
+          path: GH3-Android-Port/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
