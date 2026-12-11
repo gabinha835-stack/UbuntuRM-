@@ -24,8 +24,8 @@ jobs:
       - name: Check intro video
         shell: pwsh
         run: |
-          if (!(Test-Path "assets/intro-guitar-hero.mp4")) {
-            throw "Missing GH3 intro video: GH3-Windows-Port/assets/intro-guitar-hero.mp4"
+          if (!(Test-Path "assets/2026_12_11_11_32_37~2.mp4")) {
+            throw "Missing GH3 intro video: GH3-Windows-Port/assets/2026_12_11_11_32_37~2.mp4"
           }
 
       - name: Setup Node.js
