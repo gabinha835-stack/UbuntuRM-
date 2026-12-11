@@ -1,6 +1,7 @@
 // Janela do Windows para https://gh3.thediaryofchris.net — sem barra de endereço, F11 = tela cheia.
 const { app, BrowserWindow, Menu, dialog, shell, session } = require('electron');
 const path = require('path');
+const fs = require('fs');
 
 const SITE = 'https://gh3.thediaryofchris.net/index.html';
 const ORIGIN = new URL(SITE).origin;
@@ -67,6 +68,8 @@ function setupSession(ses) {
   });
 }
 
+let introPlaying = false;
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -86,6 +89,11 @@ function createWindow() {
   setupSession(win.webContents.session);
 
   win.webContents.on('before-input-event', (event, input) => {
+    // durante a intro nenhuma tecla faz nada (só F11 e Alt+F4)
+    if (introPlaying && input.type === 'keyDown' && input.key !== 'F11' && !input.alt) {
+      event.preventDefault();
+      return;
+    }
     if (input.type === 'keyDown' && input.key === 'F11') {
       win.setFullScreen(!win.isFullScreen());
       event.preventDefault();
@@ -115,8 +123,21 @@ function createWindow() {
       </body>`));
   });
 
+  // Intro em vídeo (sem botão de pular). Quando termina, abre o jogo.
+  const introDir = app.isPackaged ? path.join(process.resourcesPath, 'intro') : path.join(__dirname, 'intro');
+  const introFile = path.join(introDir, 'intro.html');
+  const openGame = () => { if (!introPlaying) return; introPlaying = false; win.setTitle('Guitar Hero 3 The Legend of Rock'); win.loadURL(SITE); };
+  win.webContents.on('page-title-updated', (event, title) => {
+    if (title === '__INTRO_DONE__') { event.preventDefault(); openGame(); }
+  });
+  if (fs.existsSync(introFile)) {
+    introPlaying = true;
+    win.loadFile(introFile);
+    setTimeout(openGame, 10 * 60 * 1000); // segurança: nunca trava na intro
+  } else {
+    win.loadURL(SITE);
+  }
   win.maximize();
-  win.loadURL(SITE);
   win.on('closed', () => { win = null; });
 }
 

@@ -50,6 +50,12 @@
     },
     "portable": {
       "artifactName": "GH3-Windows-Portatil.exe"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "intro",
+        "to": "intro"
+      }
+    ]
   }
 }
