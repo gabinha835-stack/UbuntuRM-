@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+/* UbuntuRM Air Interaction Feedback */
+.ubunturm-air-hover {
+  outline: 2px solid rgba(0, 229, 255, 0.85) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.45) !important;
+  transition: outline 0.1s ease, box-shadow 0.1s ease !important;
+}
+
+.ubunturm-air-pressed {
+  transform: scale(0.94) !important;
+  filter: brightness(1.25) !important;
+  box-shadow: 0 0 22px rgba(0, 255, 170, 0.8) !important;
+  transition: transform 0.08s ease, filter 0.08s ease !important;
+}

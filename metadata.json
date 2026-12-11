@@ -1,0 +1,10 @@
+{
+  "name": "UbuntuRM",
+  "description": "Interface de Realidade Mista para Android sobre câmera real com sistema de janelas translúcidas e arquitetura Hand Tracking.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

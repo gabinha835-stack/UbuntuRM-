@@ -1,0 +1,13 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# gerado por scripts/copy-mediapipe.mjs
+public/mediapipe/
+# gerado pelo Capacitor
+android/

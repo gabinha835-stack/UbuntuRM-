@@ -1,0 +1,58 @@
+name: Build APK UbuntuRM
+
+on:
+  push:
+    branches: [ubunturm-6dof]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Build web (copia o MediaPipe para uso offline)
+        run: npm run build
+
+      - name: Criar e configurar o projeto Android
+        run: |
+          node scripts/setup-android.mjs
+          npx cap sync android
+
+      - name: Preparar Android SDK (já instalado no runner)
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Compilar APK debug
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Publicar APK em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk UbuntuRM-debug.apk
+          gh release delete ubunturm-latest --yes --cleanup-tag || true
+          gh release create ubunturm-latest UbuntuRM-debug.apk \
+            --title "UbuntuRM APK (debug)" \
+            --notes "APK de teste gerado automaticamente (UbuntuRM + Gabi6DOF)." \
+            --target "$GITHUB_SHA"
