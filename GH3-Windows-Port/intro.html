@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GH3 Web - Intro</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; font-family: Arial, sans-serif; }
+    main { width: 100%; height: 100%; display: grid; place-items: center; position: relative; }
+    video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+    button { position: absolute; right: 24px; bottom: 24px; padding: 12px 20px; border: 1px solid #fff8; border-radius: 8px; background: #111d; color: white; font-size: 15px; cursor: pointer; }
+    button:hover { background: #333e; }
+    #hint { position: absolute; left: 24px; bottom: 28px; color: #ddd; font-size: 13px; text-shadow: 0 1px 3px #000; }
+  </style>
+</head>
+<body>
+  <main>
+    <video id="intro" autoplay playsinline>
+      <source src="assets/intro-guitar-hero.mp4" type="video/mp4">
+    </video>
+    <span id="hint">GH3 Web</span>
+    <button id="skip" type="button">Pular intro »</button>
+  </main>
+  <script>
+    const video = document.getElementById("intro");
+    const start = () => window.gh3.startGame();
+    document.getElementById("skip").addEventListener("click", start);
+    video.addEventListener("ended", start);
+    video.addEventListener("error", () => {
+      document.getElementById("hint").textContent = "Vídeo não encontrado. Clique em Pular intro para continuar.";
+    });
+    video.play().catch(() => {
+      document.getElementById("hint").textContent = "Clique em Pular intro para continuar.";
+    });
+  </script>
+</body>
+</html>
