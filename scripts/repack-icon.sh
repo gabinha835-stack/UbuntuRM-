@@ -27,6 +27,10 @@ done
 echo "Ícones trocados: $count arquivos"
 [ "$count" -ge 15 ] || { echo "ERRO: esperava 15 ícones"; exit 1; }
 
+# Nome do app (aparece embaixo do ícone). Pode ser trocado com APP_NAME=... no workflow.
+APP_NAME="${APP_NAME:-Guitar Hero 3 The Legend of Rock}"
+python3 "$ROOT/scripts/rename-app.py" "$WORK/apk/resources.arsc" "$APP_NAME"
+
 # Zip: resources.arsc precisa ficar SEM compressão (exigência do Android 11+)
 ( cd "$WORK/apk" && zip -q -X -0 "$WORK/unaligned.apk" resources.arsc \
   && zip -q -X -r "$WORK/unaligned.apk" . -x resources.arsc )
@@ -36,4 +40,5 @@ BT="${ANDROID_HOME:?ANDROID_HOME não definido}/build-tools/$(ls "$ANDROID_HOME/
 "$BT/apksigner" sign --ks "$ROOT/scripts/debug.keystore" --ks-pass pass:android --key-pass pass:android \
   --ks-key-alias gh3debug --out "$OUT" "$WORK/aligned.apk"
 "$BT/apksigner" verify --verbose "$OUT" | head -6
+"$BT/aapt2" dump badging "$OUT" | grep -E "^(package|application-label|launchable-activity)" | cut -c1-160
 echo "OK: $OUT"

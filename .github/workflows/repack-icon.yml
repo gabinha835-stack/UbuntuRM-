@@ -6,6 +6,7 @@ on:
     paths:
       - 'icons/apk/**'
       - 'scripts/repack-icon.sh'
+      - 'scripts/rename-app.py'
       - '.github/workflows/repack-icon.yml'
   workflow_dispatch:
 
