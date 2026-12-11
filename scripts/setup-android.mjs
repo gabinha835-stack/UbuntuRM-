@@ -1,12 +1,15 @@
 // Cria o projeto Android (se não existir) e aplica: tela deitada, tela sempre ligada,
 // modo imersivo (sem barra de status/navegação) e área do notch usada.
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, cpSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 if (!existsSync(join(root, 'android'))) execSync('npx cap add android', { cwd: root, stdio: 'inherit' });
+
+// Ícone do app (ícones já redimensionados em icons/res).
+cpSync(join(root, 'icons/res'), join(root, 'android/app/src/main/res'), { recursive: true });
 
 const manifestPath = join(root, 'android/app/src/main/AndroidManifest.xml');
 let m = readFileSync(manifestPath, 'utf8');
