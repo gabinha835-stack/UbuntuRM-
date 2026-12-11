@@ -52,6 +52,23 @@ export interface SpatialProjection {
   isAnchored: boolean;
 }
 
+function readFlag(key: string, fallback: boolean): boolean {
+  try {
+    const v = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    return v === null ? fallback : v === '1';
+  } catch {
+    return fallback;
+  }
+}
+
+function writeFlag(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    /* sem armazenamento: vale só nesta sessão */
+  }
+}
+
 /** Distância virtual (m) em que as janelas ficam do usuário. */
 const WINDOW_DISTANCE_M = 1.5;
 
@@ -62,6 +79,9 @@ export class GyroscopeSystem {
   private listeners: Set<GyroListener> = new Set();
   private isListening: boolean = false;
   private sensitivity: number = 1.0;
+  /** Inverte esquerda/direita (yaw) e cima/baixo (pitch) da fixação espacial. Padrão: invertido. */
+  private invertYaw: boolean = readFlag('ubunturm.invertYaw', true);
+  private invertPitch: boolean = readFlag('ubunturm.invertPitch', true);
   private enabled: boolean = true;
   private animationFrameId: number | null = null;
 
@@ -231,6 +251,21 @@ export class GyroscopeSystem {
     ubuntuRM3DoF.setEnabled(enabled);
   }
 
+  public getInvertAxes(): { yaw: boolean; pitch: boolean } {
+    return { yaw: this.invertYaw, pitch: this.invertPitch };
+  }
+
+  public setInvertAxes(opts: { yaw?: boolean; pitch?: boolean }) {
+    if (opts.yaw !== undefined) {
+      this.invertYaw = opts.yaw;
+      writeFlag('ubunturm.invertYaw', opts.yaw);
+    }
+    if (opts.pitch !== undefined) {
+      this.invertPitch = opts.pitch;
+      writeFlag('ubunturm.invertPitch', opts.pitch);
+    }
+  }
+
   public setSensitivity(multiplier: number) {
     this.sensitivity = Math.max(0.1, Math.min(3.0, multiplier));
   }
@@ -320,9 +355,11 @@ export class GyroscopeSystem {
 
     // 3DoF World-Locking:
     // Ao girar a cabeça para a direita (+deltaYaw), o elemento ancorado na sala desloca para a esquerda na tela
-    let angleX = -deltaYaw;
+    const sx = this.invertYaw ? -1 : 1;
+    const sy = this.invertPitch ? -1 : 1;
+    let angleX = -deltaYaw * sx;
     // Ao inclinar a cabeça para cima (+deltaPitch), o elemento ancorado desloca para baixo na tela
-    let angleY = deltaPitch;
+    let angleY = deltaPitch * sy;
     let scale = 1.0;
 
     // 6DoF: se o rastreamento de translação está ativo, a janela fica presa no espaço também
@@ -340,9 +377,10 @@ export class GyroscopeSystem {
       // Eixos da câmera atual: frente f = (sin ψ, -cos ψ), direita r = (cos ψ, sin ψ).
       const zc = vx * Math.sin(yawC) - vz * Math.cos(yawC);
       const xc = vx * Math.cos(yawC) + vz * Math.sin(yawC);
-      angleX = (Math.atan2(xc, zc) * 180) / Math.PI;
+      // A parte de rotação segue a inversão; a de translação (paralaxe) não.
+      angleX = -deltaYaw * sx + ((Math.atan2(xc, zc) * 180) / Math.PI + deltaYaw);
       // Subir o corpo faz a janela parecer descer.
-      angleY = deltaPitch + (Math.atan2(dy, Math.max(zc, 0.2)) * 180) / Math.PI;
+      angleY = deltaPitch * sy + (Math.atan2(dy, Math.max(zc, 0.2)) * 180) / Math.PI;
       scale = Math.max(0.6, Math.min(1.8, D / Math.max(zc, D * 0.4)));
     }
 
@@ -350,8 +388,8 @@ export class GyroscopeSystem {
     const projectedY = anchor.screenY + angleY * pixelsPerDegree;
 
     // Rotação de perspectiva 3D realista
-    const rotateY = Math.max(-45, Math.min(45, -deltaYaw * 0.65));
-    const rotateX = Math.max(-45, Math.min(45, deltaPitch * 0.65));
+    const rotateY = Math.max(-45, Math.min(45, -deltaYaw * sx * 0.65));
+    const rotateX = Math.max(-45, Math.min(45, deltaPitch * sy * 0.65));
     const rotateZ = Math.max(-30, Math.min(30, -deltaRoll * 0.45));
 
     const distanceDegrees = Math.hypot(deltaYaw, deltaPitch);
@@ -420,8 +458,8 @@ export class GyroscopeSystem {
         }
 
         const parallaxScale = this.sensitivity * 8.0;
-        this.smoothX = -this.currentPose.yaw * parallaxScale;
-        this.smoothY = -this.currentPose.pitch * parallaxScale;
+        this.smoothX = -this.currentPose.yaw * parallaxScale * (this.invertYaw ? -1 : 1);
+        this.smoothY = -this.currentPose.pitch * parallaxScale * (this.invertPitch ? -1 : 1);
 
         // Só avisa os ouvintes (e, com isso, o React) quando a pose mudou de verdade:
         // com o aparelho parado isso evita re-renderizar a interface 60x por segundo.

@@ -17,6 +17,7 @@ export const SettingsContent: React.FC<SettingsContentProps> = ({
 }) => {
   const [pose, setPose] = useState<DevicePose>(() => gyroscopeSystem.getCurrentPose());
   const [dof3State, setDof3State] = useState<UbuntuRM3DoFState>(() => ubuntuRM3DoF.getState());
+  const [invert, setInvert] = useState(() => gyroscopeSystem.getInvertAxes());
   const [simYaw, setSimYaw] = useState<number>(0);
   const [simPitch, setSimPitch] = useState<number>(0);
 
@@ -118,6 +119,30 @@ export const SettingsContent: React.FC<SettingsContentProps> = ({
               onChange={(e) => onUpdateSettings({ gyroscopeSensitivity: parseFloat(e.target.value) })}
               className="w-full accent-cyan-400 cursor-pointer"
             />
+            <div className="flex items-center justify-between text-xs text-neutral-300 pt-1">
+              <span>Inverter esquerda/direita</span>
+              <input
+                type="checkbox"
+                checked={invert.yaw}
+                onChange={(e) => {
+                  gyroscopeSystem.setInvertAxes({ yaw: e.target.checked });
+                  setInvert(gyroscopeSystem.getInvertAxes());
+                }}
+                className="w-4 h-4 accent-cyan-400 cursor-pointer"
+              />
+            </div>
+            <div className="flex items-center justify-between text-xs text-neutral-300">
+              <span>Inverter cima/baixo</span>
+              <input
+                type="checkbox"
+                checked={invert.pitch}
+                onChange={(e) => {
+                  gyroscopeSystem.setInvertAxes({ pitch: e.target.checked });
+                  setInvert(gyroscopeSystem.getInvertAxes());
+                }}
+                className="w-4 h-4 accent-cyan-400 cursor-pointer"
+              />
+            </div>
           </div>
         )}
 
