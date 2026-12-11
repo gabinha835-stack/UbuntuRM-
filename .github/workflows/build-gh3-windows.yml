@@ -21,6 +21,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Enhance intro video quality
+        shell: pwsh
+        run: |
+          choco install ffmpeg --no-progress -y
+          $inputVideo = "assets/2026_12_11_11_32_37~2.mp4"
+          $outputVideo = "assets/intro-enhanced.mp4"
+          ffmpeg -y -i $inputVideo -vf "hqdn3d=1.5:1.5:6:6,scale=iw*2:ih*2:flags=lanczos,unsharp=5:5:0.55:3:3:0.25,eq=contrast=1.04:saturation=1.06" -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart $outputVideo
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg failed to enhance intro video" }
+          Move-Item -Force $outputVideo $inputVideo
+
       - name: Check intro video
         shell: pwsh
         run: |
