@@ -17,16 +17,39 @@
   "build": {
     "appId": "com.gabinha.gh3windows",
     "productName": "Guitar Hero 3 The Legend of Rock",
-    "artifactName": "GH3-Windows-${version}-${target}.${ext}",
-    "directories": { "output": "dist" },
-    "files": ["main.js", "package.json", "build/icon.png"],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "package.json",
+      "build/icon.png"
+    ],
     "win": {
       "icon": "build/icon.ico",
       "target": [
-        { "target": "portable", "arch": ["x64"] },
-        { "target": "nsis", "arch": ["x64"] }
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
-    "nsis": { "oneClick": true, "perMachine": false, "deleteAppDataOnUninstall": false }
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "GH3-Windows-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "GH3-Windows-Portatil.exe"
+    }
   }
 }
