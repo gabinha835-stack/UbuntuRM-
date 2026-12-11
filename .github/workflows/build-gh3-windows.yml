@@ -69,6 +69,23 @@ jobs:
           mkdir -p GH3-Android-Port/app/src/main/assets/media
           cp "GH3-Windows-Port/assets/2026_12_11_11_32_37~2.mp4" "GH3-Android-Port/app/src/main/assets/media/2026_12_11_11_32_37~2.mp4"
 
+      - name: Download and generate Guitar Hero app icon
+        run: |
+          mkdir -p /tmp/gh3-icon
+          curl -L --fail --retry 3 -A "Mozilla/5.0" "https://assets-prd.ignimgs.com/2022/01/28/guitar-hero-3-button-crop-1643411320660.jpg?crop=1%3A1%2Csmart&format=jpg&auto=webp&quality=80" -o /tmp/gh3-icon/source.jpg
+          python3 -m pip install --quiet Pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageOps
+          import os
+          src = Image.open("/tmp/gh3-icon/source.jpg").convert("RGB")
+          icon = ImageOps.fit(src, (512, 512), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+          sizes = {"mipmap-mdpi":48,"mipmap-hdpi":72,"mipmap-xhdpi":96,"mipmap-xxhdpi":144,"mipmap-xxxhdpi":192}
+          for folder, size in sizes.items():
+              out = "GH3-Android-Port/app/src/main/res/" + folder
+              os.makedirs(out, exist_ok=True)
+              icon.resize((size,size), Image.Resampling.LANCZOS).save(out + "/ic_launcher.png", optimize=True)
+          PY
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
