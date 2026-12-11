@@ -1,8 +1,6 @@
 name: Build APK GH3 Web
 
 on:
-  push:
-    branches: [gh3-web]
   workflow_dispatch:
 
 jobs:
