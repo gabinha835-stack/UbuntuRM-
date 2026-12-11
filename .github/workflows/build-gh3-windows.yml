@@ -3,6 +3,8 @@ name: Build GH3 Web for Windows
 on:
   workflow_dispatch:
   push:
+    branches:
+      - "gh3-windows-port"
     tags:
       - "gh3-win-v*"
 
@@ -47,9 +49,10 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/gh3-windows-port' || startsWith(github.ref, 'refs/tags/gh3-win-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: GH3 Web Windows ${{ github.ref_name }}
+          tag_name: gh3-win-latest
+          name: GH3 Web Windows
           generate_release_notes: true
           files: GH3-Windows-Port/dist/*.exe
