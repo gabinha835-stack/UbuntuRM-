@@ -1,0 +1,51 @@
+name: Build IPA GH3 (iPhone)
+
+on:
+  push:
+    branches: [gh3-ios]
+    paths:
+      - 'scripts/setup-ios.mjs'
+      - 'icons/ios-1024.png'
+      - 'www/**'
+      - 'capacitor.config.json'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Criar e configurar o projeto iOS
+        run: |
+          node scripts/setup-ios.mjs
+          npx cap sync ios
+      - name: Compilar (sem assinatura)
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            clean build | tail -40
+      - name: Montar o .ipa
+        run: |
+          APP=$(find build/Build/Products -name "App.app" -maxdepth 3 | head -1)
+          echo "App: $APP"
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qry GH3-iPhone-sem-assinatura.ipa Payload
+          ls -l GH3-iPhone-sem-assinatura.ipa
+          unzip -l GH3-iPhone-sem-assinatura.ipa | grep -E "Info.plist|intro.mp4|AppIcon" | head
+      - name: Publicar em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete gh3-ios-latest --yes --cleanup-tag || true
+          gh release create gh3-ios-latest GH3-iPhone-sem-assinatura.ipa \
+            --title "GH3 iPhone IPA (sem assinatura)" \
+            --notes "IPA sem assinatura: precisa ser assinado ao instalar (AltStore, Sideloadly, etc.)." \
+            --target "$GITHUB_SHA"

@@ -3,11 +3,13 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "android:setup": "node scripts/setup-android.mjs && cap sync android"
+    "android:setup": "node scripts/setup-android.mjs && cap sync android",
+    "ios:setup": "node scripts/setup-ios.mjs && cap sync ios"
   },
   "dependencies": {
     "@capacitor/android": "8.6.3",
-    "@capacitor/core": "8.6.3"
+    "@capacitor/core": "8.6.3",
+    "@capacitor/ios": "8.6.3"
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.3"
