@@ -24,7 +24,18 @@ writeFileSync(mainPath, `package com.gabinha.gh3web;
 
 import android.os.Build;
 import android.os.Bundle;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -42,6 +53,48 @@ public class MainActivity extends BridgeActivity {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         enterImmersive();
+        addBackPad();
+    }
+
+    // Único botão na tela (canto inferior direito): funciona como o botão "voltar" de um gamepad
+    // (envia a tecla Esc para o jogo). Só aparece depois que a intro termina e o jogo abre.
+    private TextView pad;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+
+    private void addBackPad() {
+        float d = getResources().getDisplayMetrics().density;
+        pad = new TextView(this);
+        pad.setText("\uD83C\uDFAE");
+        pad.setTextSize(24);
+        pad.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Color.argb(150, 20, 20, 20));
+        bg.setStroke((int) (2 * d), Color.argb(200, 245, 166, 35));
+        pad.setBackground(bg);
+        pad.setVisibility(View.GONE);
+        pad.setOnClickListener(v -> sendBack());
+        int size = (int) (60 * d), margin = (int) (20 * d);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, margin, margin);
+        addContentView(pad, lp);
+        uiHandler.post(new Runnable() {
+            @Override public void run() {
+                WebView w = getBridge() != null ? getBridge().getWebView() : null;
+                String u = w != null ? w.getUrl() : null;
+                boolean game = u != null && u.startsWith("https://") && u.contains("thediaryofchris.net");
+                pad.setVisibility(game ? View.VISIBLE : View.GONE);
+                uiHandler.postDelayed(this, 500);
+            }
+        });
+    }
+
+    private void sendBack() {
+        WebView w = getBridge().getWebView();
+        long t = SystemClock.uptimeMillis();
+        w.requestFocus();
+        w.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE, 0));
+        w.dispatchKeyEvent(new KeyEvent(t, t + 60, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE, 0));
     }
 
     @Override
