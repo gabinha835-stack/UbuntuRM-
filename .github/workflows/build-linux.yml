@@ -1,0 +1,30 @@
+name: Build Linux GH3
+
+on:
+  push:
+    branches: [gh3-linux]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Compilar (AppImage + deb)
+        run: npx electron-builder --linux --publish never
+      - run: ls -la dist/*.AppImage dist/*.deb
+      - name: Publicar em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete gh3-linux-latest --yes --cleanup-tag || true
+          gh release create gh3-linux-latest dist/GH3-Linux.AppImage dist/GH3-Linux.deb \
+            --title "Guitar Hero 3 The Legend of Rock - Linux" \
+            --notes "AppImage: chmod +x e abrir. deb: sudo apt install ./GH3-Linux.deb" \
+            --target "$GITHUB_SHA"

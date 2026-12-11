@@ -3,12 +3,16 @@
   "productName": "Guitar Hero 3 The Legend of Rock",
   "version": "1.0.0",
   "description": "Janela em tela cheia para gh3.thediaryofchris.net (uso pessoal)",
-  "author": "Gabinha",
+  "author": {
+    "name": "Gabinha",
+    "email": "gabinha@example.com"
+  },
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win --publish never"
+    "dist": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -56,6 +60,32 @@
         "from": "intro",
         "to": "intro"
       }
-    ]
+    ],
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Game",
+      "synopsis": "Guitar Hero 3 The Legend of Rock",
+      "maintainer": "Gabinha <gabinha@example.com>",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "appImage": {
+      "artifactName": "GH3-Linux.AppImage"
+    },
+    "deb": {
+      "artifactName": "GH3-Linux.deb"
+    }
   }
 }

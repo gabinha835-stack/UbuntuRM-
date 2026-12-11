@@ -12,6 +12,8 @@ const ALLOWED_PERMISSIONS = new Set([
 
 // Áudio do jogo sem precisar de clique prévio.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// AppImage não consegue ter o sandbox SUID do Chromium (falha em várias distros); o .deb tem.
+if (process.platform === 'linux' && process.env.APPIMAGE) app.commandLine.appendSwitch('no-sandbox');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
