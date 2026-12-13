@@ -25,7 +25,18 @@
     window.dispatchEvent(e);
   }
   var announced = 0;
+  var keysDown = {};
   window.__gh3pad = {
+    // Teclado virtual (botões de guitarra na tela): key('1','Digit1',49,true|false)
+    key: function (key, code, keyCode, down) {
+      if (!!keysDown[code] === down) return;
+      keysDown[code] = down;
+      var t = document.activeElement || document.body;
+      var e = new KeyboardEvent(down ? 'keydown' : 'keyup', {
+        key: key, code: code, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true
+      });
+      t.dispatchEvent(e);
+    },
     press: function (b, ms) {
       if (announced < 2) { announce(); announced++; }
       var btn = buttons[b];
