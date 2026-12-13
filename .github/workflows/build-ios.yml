@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/setup-ios.mjs'
       - 'icons/ios-1024.png'
+      - 'scripts/gamepad-shim.js'
       - 'www/**'
       - 'capacitor.config.json'
       - '.github/workflows/build-ios.yml'

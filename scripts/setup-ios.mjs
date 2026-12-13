@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 if (!existsSync(join(root, 'ios'))) execSync('npx cap add ios', { cwd: root, stdio: 'inherit' });
 const app = join(root, 'ios/App/App');
+const SHIM = JSON.stringify(readFileSync(join(root, 'scripts/gamepad-shim.js'), 'utf8'));
 
 // Ícone 1024x1024 (sem transparência)
 copyFileSync(join(root, 'icons/ios-1024.png'), join(app, 'Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png'));
@@ -34,7 +35,7 @@ let ad = readFileSync(adPath, 'utf8');
 if (!ad.includes('class MainViewController')) {
   ad += `
 
-// ---- Tela do jogo + único botão (gamepad) no canto inferior direito que funciona como "voltar" (tecla Esc) ----
+// ---- Tela do jogo + único botão (gamepad) no canto inferior direito que funciona como "voltar" (botão B de um gamepad virtual) ----
 class MainViewController: CAPBridgeViewController {
     private let pad = UIButton(type: .custom)
     private var timer: Timer?
@@ -67,13 +68,29 @@ class MainViewController: CAPBridgeViewController {
             guard let self = self else { return }
             let host = self.webView?.url?.host ?? ""
             self.pad.isHidden = !host.hasSuffix("thediaryofchris.net")
-            if !self.pad.isHidden { self.view.bringSubviewToFront(self.pad) }
+            if !self.pad.isHidden {
+                self.view.bringSubviewToFront(self.pad)
+                self.webView?.evaluateJavaScript(self.shim, completionHandler: nil)
+            }
         }
     }
 
+    private let shim = ${SHIM}
+
     @objc private func sendBack() {
-        let js = "(function(){var t=document.activeElement||document.body;['keydown','keyup'].forEach(function(n){var e=new KeyboardEvent(n,{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true});[t,document,window].forEach(function(x){try{x.dispatchEvent(e)}catch(_){}})})})();"
-        webView?.evaluateJavaScript(js, completionHandler: nil)
+        // animação de clique
+        pad.layer.removeAllAnimations()
+        let flash = UIColor(red: 0.96, green: 0.65, blue: 0.14, alpha: 0.9)
+        pad.backgroundColor = flash
+        UIView.animate(withDuration: 0.07, animations: { self.pad.transform = CGAffineTransform(scaleX: 0.78, y: 0.78) }) { _ in
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.4, initialSpringVelocity: 8, options: [], animations: {
+                self.pad.transform = .identity
+                self.pad.backgroundColor = UIColor(white: 0.08, alpha: 0.6)
+            }, completion: nil)
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        // aperta o B (voltar) do gamepad virtual que o site enxerga como controle conectado
+        webView?.evaluateJavaScript(shim + ";window.__gh3pad.press(1,200);", completionHandler: nil)
     }
 }
 `;
