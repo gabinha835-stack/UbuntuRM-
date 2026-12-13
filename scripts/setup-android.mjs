@@ -18,6 +18,7 @@ if (!m.includes('android:screenOrientation')) {
 }
 writeFileSync(manifestPath, m);
 
+const SHIM = JSON.stringify(readFileSync(join(root, 'scripts/gamepad-shim.js'), 'utf8'));
 const mainPath = join(root, 'android/app/src/main/java/com/gabinha/gh3web/MainActivity.java');
 if (!existsSync(mainPath)) { console.error('MainActivity.java não encontrado:', mainPath); process.exit(1); }
 writeFileSync(mainPath, `package com.gabinha.gh3web;
@@ -57,7 +58,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     // Único botão na tela (canto inferior direito): funciona como o botão "voltar" de um gamepad
-    // (envia a tecla Esc para o jogo). Só aparece depois que a intro termina e o jogo abre.
+    // (aperta o B de um gamepad virtual). Só aparece depois que a intro termina e o jogo abre.
     private TextView pad;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -73,7 +74,7 @@ public class MainActivity extends BridgeActivity {
         bg.setStroke((int) (2 * d), Color.argb(200, 245, 166, 35));
         pad.setBackground(bg);
         pad.setVisibility(View.GONE);
-        pad.setOnClickListener(v -> sendBack());
+        pad.setOnClickListener(v -> { animateClick(); sendBack(); });
         int size = (int) (60 * d), margin = (int) (20 * d);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.BOTTOM | Gravity.END);
         lp.setMargins(0, 0, margin, margin);
@@ -84,17 +85,29 @@ public class MainActivity extends BridgeActivity {
                 String u = w != null ? w.getUrl() : null;
                 boolean game = u != null && u.startsWith("https://") && u.contains("thediaryofchris.net");
                 pad.setVisibility(game ? View.VISIBLE : View.GONE);
+                if (game && w != null) w.evaluateJavascript(SHIM, null); // gamepad virtual (idempotente)
                 uiHandler.postDelayed(this, 500);
             }
         });
     }
 
+    private static final String SHIM = ${SHIM};
+
+    private void animateClick() {
+        pad.animate().cancel();
+        pad.setScaleX(1f); pad.setScaleY(1f);
+        pad.animate().scaleX(0.78f).scaleY(0.78f).setDuration(70).withEndAction(() ->
+            pad.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(3f)).start()).start();
+        GradientDrawable g = (GradientDrawable) pad.getBackground();
+        g.setColor(Color.argb(230, 245, 166, 35));
+        uiHandler.postDelayed(() -> g.setColor(Color.argb(150, 20, 20, 20)), 180);
+    }
+
+    // Aperta o botão B (voltar) do gamepad virtual que o site enxerga como controle conectado
     private void sendBack() {
         WebView w = getBridge().getWebView();
-        long t = SystemClock.uptimeMillis();
-        w.requestFocus();
-        w.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE, 0));
-        w.dispatchKeyEvent(new KeyEvent(t, t + 60, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE, 0));
+        w.evaluateJavascript(SHIM + ";window.__gh3pad.press(1,200);", null);
     }
 
     @Override
