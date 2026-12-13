@@ -18,7 +18,10 @@ video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;backgroun
   ['contextmenu','click','touchstart','keydown','dblclick'].forEach(function(e){document.addEventListener(e,function(ev){ev.preventDefault()},{passive:false})});
   function go(){
     if(done) return; done=true; v.style.display='none';
-    fetch(SITE,{mode:'no-cors',cache:'no-store'}).then(function(){location.replace(SITE)},function(){off.style.display='flex'});
+    fetch(SITE,{mode:'no-cors',cache:'no-store'}).then(function(){try{localStorage.setItem('gh3_ok','1')}catch(e){};location.replace(SITE)},function(){
+      var seen=false; try{seen=localStorage.getItem('gh3_ok')==='1'}catch(e){}
+      if(seen) location.replace(SITE); else off.style.display='flex'; // offline: usa o cache se já abriu o jogo online antes
+    });
   }
   document.getElementById('retry').onclick=function(){off.style.display='none';done=false;go()};
   v.addEventListener('ended',go);
