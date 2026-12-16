@@ -72,6 +72,12 @@ function setupSession(ses) {
 
 let introPlaying = false;
 
+// A intro toca só na primeira abertura de cada dia
+const dayFile = () => path.join(app.getPath('userData'), 'intro-day.txt');
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+const seenToday = () => { try { return fs.readFileSync(dayFile(), 'utf8') === todayStr(); } catch (e) { return false; } };
+const markToday = () => { try { fs.writeFileSync(dayFile(), todayStr()); } catch (e) {} };
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -128,11 +134,11 @@ function createWindow() {
   // Intro em vídeo (sem botão de pular). Quando termina, abre o jogo.
   const introDir = app.isPackaged ? path.join(process.resourcesPath, 'intro') : path.join(__dirname, 'intro');
   const introFile = path.join(introDir, 'intro.html');
-  const openGame = () => { if (!introPlaying) return; introPlaying = false; win.setTitle('Guitar Hero 3 The Legend of Rock'); win.loadURL(SITE); };
+  const openGame = () => { if (!introPlaying) return; introPlaying = false; markToday(); win.setTitle('Guitar Hero 3 The Legend of Rock'); win.loadURL(SITE); };
   win.webContents.on('page-title-updated', (event, title) => {
     if (title === '__INTRO_DONE__') { event.preventDefault(); openGame(); }
   });
-  if (fs.existsSync(introFile)) {
+  if (fs.existsSync(introFile) && !seenToday()) {
     introPlaying = true;
     win.loadFile(introFile);
     setTimeout(openGame, 10 * 60 * 1000); // segurança: nunca trava na intro
