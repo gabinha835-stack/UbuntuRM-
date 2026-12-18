@@ -3,19 +3,25 @@
 Joy-Cons como controles 6DoF em VR/MR no Android (VR Box). Leia `docs/ARCHITECTURE.md`
 antes: ele explica o que funciona, o que depende de root/ponte externa e por que.
 
-## Estado desta entrega (etapa 1)
+## Estado (etapa 2)
 
-Implementado (não compilado neste ambiente, sem Android SDK): matemática de
-quaternions, Madgwick, parser do protocolo HID dos Joy-Cons, SensorManager,
-color tracking com OpenCV, fusão com qualidade de posição.
+Compila no GitHub Actions e gera APK. **Nada foi testado em hardware** (celular + Joy-Cons).
 
-Ainda não escrito: BluetoothManager, transportes (hidraw/UDP), MotionTrackingEngine,
-VirtualController3D, VRRenderer (OpenGL ES), CalibrationManager e a UI/MainActivity.
-O manifest já referencia `.MainActivity`, então o projeto só compila depois da próxima etapa.
+Implementado: parser HID, Madgwick, SensorManager, transportes (ponte UDP e hidraw via root),
+color tracking (OpenCV + CameraX), fusão com qualidade de posição, 4 modos, calibração em 8
+passos com condições reais, renderer OpenGL ES (estéreo VR Box, 1ª/3ª pessoa, grade, eixos,
+indicadores de posição/rotação), controles 3D com botões animados.
 
-## Compilar (quando a etapa 2 estiver pronta)
+Pontos que podem precisar de ajuste no aparelho:
+- Sinais/eixos do IMU de cada Joy-Con (esq/dir) e a orientação do modelo 3D.
+- `/dev/hidraw*` só existe em alguns kernels; a ponte UDP (`tools/bridge`) é o caminho mais seguro.
+- Sem correção de distorção de lente no modo VR BOX.
+- Z por tamanho do marcador é impreciso sem esfera de diâmetro conhecido.
 
-    ./gradlew assembleDebug      # precisa de JDK 17 e Android SDK 34
-    # APK: app/build/outputs/apk/debug/app-debug.apk
+## APK
 
-Dependências: CameraX 1.3.4, OpenCV 4.9.0 (Maven Central), coroutines.
+Cada push em `joyconxr/**` roda o Actions e publica `JoyconXR-debug.apk` na Release
+`joyconxr-latest`. Local: `gradle assembleDebug` (JDK 17, Android SDK 34).
+
+Ponte: `python3 tools/bridge/joycon_udp_bridge.py IP_DO_CELULAR` (Joy-Cons pareados no PC).
+No app, Fonte = PONTE UDP.
