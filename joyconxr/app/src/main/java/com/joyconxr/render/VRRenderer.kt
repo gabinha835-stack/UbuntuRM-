@@ -5,6 +5,7 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.joyconxr.bluetooth.JoyConSide
 import com.joyconxr.core.Quaternion
+import com.joyconxr.dock.Dock
 import com.joyconxr.tracking.Anchor
 import com.joyconxr.tracking.HandPose
 import com.joyconxr.tracking.PositionQuality
@@ -26,11 +27,17 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var stereo = false
     @Volatile var firstPerson = true
     @Volatile var poseProvider: (() -> Pair<HandPose, HandPose>)? = null
+    @Volatile var dock: Dock? = null
+    /** true enquanto a tela do celular está sendo tocada (clique do ponteiro do dock). */
+    @Volatile var tapDown = false
 
     val left = VirtualController3D(JoyConSide.LEFT)
     val right = VirtualController3D(JoyConSide.RIGHT)
 
     private val gl = GlDraw()
+    private val dockR = DockRenderer(gl)
+    private val modelL = FloatArray(16)
+    private val modelR = FloatArray(16)
     private var width = 1
     private var height = 1
 
@@ -49,6 +56,7 @@ class VRRenderer : GLSurfaceView.Renderer {
 
     override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
         gl.init()
+        dockR.init()
     }
 
     override fun onSurfaceChanged(unused: GL10?, w: Int, h: Int) {
@@ -59,9 +67,14 @@ class VRRenderer : GLSurfaceView.Renderer {
         GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-        poseProvider?.invoke()?.let { (l, r) -> left.pose = l; right.pose = r }
+        val poses = poseProvider?.invoke()
+        poses?.let { (l, r) -> left.pose = l; right.pose = r }
 
         val head = headRotation
+        val d = dock
+        if (d != null && poses != null) {
+            dockR.update(d, poses.first, poses.second, head, modelL, modelR, tapDown)
+        }
         Matrix.transposeM(headInv, 0, head, 0)
 
         if (stereo) {
@@ -111,6 +124,7 @@ class VRRenderer : GLSurfaceView.Renderer {
 
         drawHand(head, left)
         drawHand(head, right)
+        dock?.let { dockR.draw(vp, it) }
     }
 
     private fun axisLine(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
@@ -137,6 +151,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         Matrix.multiplyMM(tmp, 0, model, 0, rot, 0)
         System.arraycopy(tmp, 0, model, 0, 16)
 
+        System.arraycopy(model, 0, if (ctrl === left) modelL else modelR, 0, 16)
         ctrl.draw(gl, vp, model)
 
         // indicador de posição: linha até o chão + cruz no chão. Verde = visual, laranja = mantida, vermelho = sem referência

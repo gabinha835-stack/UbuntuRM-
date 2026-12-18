@@ -13,6 +13,18 @@ class VirtualController3D(val side: JoyConSide) {
 
     @Volatile var pose: HandPose? = null
 
+    /** Cor do corpo (RGB 0..1). Padrão: azul (esq) / vermelho (dir). */
+    @Volatile var bodyRgb: FloatArray =
+        if (side == JoyConSide.LEFT) floatArrayOf(0.10f, 0.65f, 0.90f) else floatArrayOf(0.90f, 0.25f, 0.25f)
+
+    fun setBodyColor(argb: Int) {
+        bodyRgb = floatArrayOf(
+            android.graphics.Color.red(argb) / 255f,
+            android.graphics.Color.green(argb) / 255f,
+            android.graphics.Color.blue(argb) / 255f
+        )
+    }
+
     private val part = FloatArray(16)
     private val axes = floatArrayOf(
         0f, 0f, 0f, 0.07f, 0f, 0f,
@@ -40,7 +52,8 @@ class VirtualController3D(val side: JoyConSide) {
 
     fun draw(gl: GlDraw, vp: FloatArray, model: FloatArray) {
         val p = pose ?: return
-        val (br, bg, bb) = if (side == JoyConSide.LEFT) Triple(0.10f, 0.65f, 0.90f) else Triple(0.90f, 0.25f, 0.25f)
+        val rgb = bodyRgb
+        val br = rgb[0]; val bg = rgb[1]; val bb = rgb[2]
         val k = if (p.orientationValid || p.positionValid) 1f else 0.45f   // cinza = sem rastreio
         val a = if (p.orientationValid || p.positionValid) 1f else 0.7f
         val gray = 0.35f

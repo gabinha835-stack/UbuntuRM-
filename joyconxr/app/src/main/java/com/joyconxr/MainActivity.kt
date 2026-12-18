@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -23,6 +24,7 @@ import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -31,6 +33,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -41,6 +44,12 @@ import com.joyconxr.bluetooth.HidrawTransport
 import com.joyconxr.bluetooth.JoyConSide
 import com.joyconxr.bluetooth.UdpBridgeHub
 import com.joyconxr.core.Quaternion
+import com.joyconxr.dock.Dock
+import com.joyconxr.dock.apps.BrowserApp
+import com.joyconxr.dock.apps.ClockApp
+import com.joyconxr.dock.apps.ColorsApp
+import com.joyconxr.dock.apps.PaintApp
+import com.joyconxr.dock.apps.PongApp
 import com.joyconxr.render.VRRenderer
 import com.joyconxr.sensors.JoyConSensorManager
 import com.joyconxr.tracking.Anchor
@@ -55,6 +64,8 @@ import com.joyconxr.vision.CameraFrameSource
 import com.joyconxr.vision.ColorSampler
 import com.joyconxr.vision.ColorTrackingEngine
 import com.joyconxr.vision.HsvRange
+import com.joyconxr.vision.JoyConColor
+import com.joyconxr.vision.JoyConColors
 import com.joyconxr.vision.TrackedBlob
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
@@ -81,6 +92,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var preview: ImageView
     private lateinit var overlay: FrameLayout
     private val renderer = VRRenderer()
+    private lateinit var rootLayout: FrameLayout
+    private var dock: Dock? = null
+    private var touchDownAt = 0L
 
     private lateinit var btManager: BluetoothManager
     private lateinit var trackerL: ColorTrackingEngine
@@ -157,6 +171,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         buildUi()
 
+        val dk = Dock(
+            listOf(
+                BrowserApp(this, rootLayout),
+                PaintApp(),
+                ClockApp(),
+                PongApp(),
+                ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) })
+            ),
+            ui
+        )
+        dock = dk
+        renderer.dock = dk
+        dk.start()
+        applyStoredColors()
+
         renderer.poseProvider = {
             camModel?.let { if (it != engine.camera) engine.camera = it }
             val poses = engine.update(
@@ -181,12 +210,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun buildUi() {
         val root = FrameLayout(this)
+        rootLayout = root
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
             setOnTouchListener { _, ev ->
-                if (renderer.stereo && ev.action == MotionEvent.ACTION_DOWN) { setStereo(false); true } else false
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        touchDownAt = SystemClock.uptimeMillis()
+                        renderer.tapDown = true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        renderer.tapDown = false
+                        if (renderer.stereo && SystemClock.uptimeMillis() - touchDownAt > 800) setStereo(false)
+                    }
+                }
+                true
             }
         }
         root.addView(glView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -224,6 +264,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         btn("COR ESQ") { pendingCapture.set(0) }
         btn("COR DIR") { pendingCapture.set(1) }
+        btn("PRESET ESQ") { showPresetDialog(0) }
+        btn("PRESET DIR") { showPresetDialog(1) }
+        btn("DOCK") { dock?.toggle() }
         btn("GYRO") { startGyroCalibration() }
         btn("CENTRO") { recenter() }
         btn("MARC -") { calib.adjustMarker(-5) }
@@ -261,7 +304,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun setStereo(on: Boolean) {
         renderer.stereo = on
         overlay.visibility = if (on) View.GONE else View.VISIBLE
-        if (on) toast("Toque na tela para sair do modo VR.")
+        if (on) toast("Segure a tela por 1 s para sair do modo VR. Toque = clique no dock.")
     }
 
     private fun toast(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
@@ -336,14 +379,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun onFrame(rgba: Mat) {
         val cap = pendingCapture.getAndSet(-1)
         if (cap >= 0) {
+            val side = cap % 2
             val hsv = ColorSampler.sampleCenter(rgba)
             if (hsv == null) {
                 toast("Não consegui amostrar a cor.")
+            } else if (cap >= 2) {
+                val (idx, dist) = JoyConColors.nearest(hsv.h, hsv.s, hsv.v)
+                if (dist < 45f) {
+                    applyPreset(side, idx)
+                    toast("Detectado: ${JoyConColors.all[idx].name}")
+                } else {
+                    applyCustom(side, hsv)
+                    toast("Cor fora da lista: salva como personalizada.")
+                }
             } else {
-                val r = HsvRange.around(hsv.h, hsv.s, hsv.v)
-                calib.markColor(cap, r)
-                if (cap == 0) trackerL.range = r else trackerR.range = r
-                toast("Cor ${if (cap == 0) "ESQ" else "DIR"} salva (H=${hsv.h} S=${hsv.s} V=${hsv.v}).")
+                applyCustom(side, hsv)
             }
         }
 
@@ -373,6 +423,69 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val bmp = previewBmp ?: Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).also { previewBmp = it }
         Utils.matToBitmap(pm, bmp)
         runOnUiThread { preview.setImageBitmap(bmp) }
+    }
+
+    // ------------------------------------------------------------------ cores dos Joy-Cons
+
+    private fun setTrackerRange(side: Int, range: HsvRange) {
+        if (!openCvOk) return
+        if (side == 0) trackerL.range = range else trackerR.range = range
+    }
+
+    private fun controllerFor(side: Int) = if (side == 0) renderer.left else renderer.right
+
+    fun applyPreset(side: Int, index: Int) {
+        val c = JoyConColors.get(index) ?: return
+        calib.markColor(side, c.range, index, c.argb)
+        setTrackerRange(side, c.range)
+        controllerFor(side).setBodyColor(c.argb)
+        if (!c.reliable) toast("${c.name}: cor de baixa saturação, o rastreio pode se confundir com o ambiente.")
+    }
+
+    private fun applyCustom(side: Int, hsv: ColorSampler.Hsv) {
+        val r = HsvRange.around(hsv.h, hsv.s, hsv.v)
+        val argb = JoyConColors.hsvToArgb(hsv.h, hsv.s, hsv.v)
+        calib.markColor(side, r, -1, argb)
+        setTrackerRange(side, r)
+        controllerFor(side).setBodyColor(argb)
+        toast("Cor ${if (side == 0) "ESQ" else "DIR"} salva (H=${hsv.h} S=${hsv.s} V=${hsv.v}).")
+    }
+
+    private fun applyStoredColors() {
+        for (side in 0..1) {
+            val idx = calib.presetIdx[side]
+            val argb = JoyConColors.get(idx)?.argb ?: calib.bodyArgb[side].takeIf { it != 0 }
+            if (argb != null) controllerFor(side).setBodyColor(argb)
+        }
+    }
+
+    private fun showPresetDialog(side: Int) {
+        val items = JoyConColors.all
+        val adapter = object : ArrayAdapter<JoyConColor>(this, android.R.layout.simple_list_item_1, items) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = super.getView(position, convertView, parent) as TextView
+                val c = items[position]
+                tv.text = c.name + if (c.reliable) "" else "  (rastreio difícil)"
+                val sw = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(c.argb)
+                    setSize(dp(28), dp(28))
+                    setStroke(dp(1), Color.GRAY)
+                }
+                tv.setCompoundDrawablesWithIntrinsicBounds(sw, null, null, null)
+                tv.compoundDrawablePadding = dp(12)
+                return tv
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Cor do Joy-Con ${if (side == 0) "ESQUERDO" else "DIREITO"}")
+            .setAdapter(adapter) { _, i -> applyPreset(side, i) }
+            .setNeutralButton("Detectar pela câmera") { _, _ ->
+                pendingCapture.set(2 + side)
+                toast("Mire a mira central da câmera no controle…")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     // ------------------------------------------------------------------ HUD / calibração
@@ -482,6 +595,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        dock?.stop()
         cameraSource?.stop()
         stopSource()
         if (openCvOk) { trackerL.release(); trackerR.release() }

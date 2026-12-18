@@ -36,6 +36,12 @@ class CalibrationManager(private val prefs: SharedPreferences) {
 
     /** índice 0 = esquerdo, 1 = direito */
     val colorCaptured = booleanArrayOf(false, false)
+
+    /** Índice do preset em JoyConColors escolhido por lado, ou -1 (cor capturada pela câmera / padrão). */
+    val presetIdx = intArrayOf(-1, -1)
+
+    /** Cor (ARGB) para pintar o controle virtual; 0 = usar a cor padrão do lado. */
+    val bodyArgb = intArrayOf(0, 0)
     var gyroDone = false
     var originSet = false
     var rotationOk = false
@@ -91,9 +97,11 @@ class CalibrationManager(private val prefs: SharedPreferences) {
             "Confira os controles virtuais seguindo seus movimentos. Toque em ▶ para concluir."
     }
 
-    fun markColor(index: Int, range: HsvRange) {
+    fun markColor(index: Int, range: HsvRange, preset: Int = -1, argb: Int = 0) {
         if (index == 0) leftRange = range else rightRange = range
         colorCaptured[index] = true
+        presetIdx[index] = preset
+        bodyArgb[index] = argb
         save()
     }
 
@@ -108,6 +116,10 @@ class CalibrationManager(private val prefs: SharedPreferences) {
             .putString("rangeR", encode(rightRange))
             .putBoolean("capL", colorCaptured[0])
             .putBoolean("capR", colorCaptured[1])
+            .putInt("presetL", presetIdx[0])
+            .putInt("presetR", presetIdx[1])
+            .putInt("bodyL", bodyArgb[0])
+            .putInt("bodyR", bodyArgb[1])
             .putFloat("markerM", markerDiameterM)
             .apply()
     }
@@ -117,6 +129,10 @@ class CalibrationManager(private val prefs: SharedPreferences) {
         prefs.getString("rangeR", null)?.let { decode(it)?.let { r -> rightRange = r } }
         colorCaptured[0] = prefs.getBoolean("capL", false)
         colorCaptured[1] = prefs.getBoolean("capR", false)
+        presetIdx[0] = prefs.getInt("presetL", -1)
+        presetIdx[1] = prefs.getInt("presetR", -1)
+        bodyArgb[0] = prefs.getInt("bodyL", 0)
+        bodyArgb[1] = prefs.getInt("bodyR", 0)
         markerDiameterM = prefs.getFloat("markerM", 0.06f)
     }
 

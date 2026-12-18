@@ -1,6 +1,8 @@
 package com.joyconxr.render
 
+import android.graphics.Bitmap
 import android.opengl.GLES20
+import android.opengl.GLUtils
 import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -17,6 +19,15 @@ class GlDraw {
     private var uLit = 0
 
     private lateinit var cube: FloatBuffer
+
+    // programa de quadro texturizado (painéis do dock)
+    private var texProgram = 0
+    private var tPos = 0
+    private var tUv = 0
+    private var tMvp = 0
+    private var tTex = 0
+    private var tAlpha = 0
+    private lateinit var quad: FloatBuffer
     private var lineBuf: FloatBuffer = allocFloats(4096)
 
     private val mvp = FloatArray(16)
@@ -54,6 +65,7 @@ class GlDraw {
         uLit = GLES20.glGetUniformLocation(program, "uLit")
 
         cube = buildCube()
+        initTextured()
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -103,6 +115,80 @@ class GlDraw {
         GLES20.glVertexAttrib3f(aNormal, 0f, 0f, 0f)
         GLES20.glDrawArrays(GLES20.GL_LINES, 0, count / 3)
         GLES20.glDisableVertexAttribArray(aPos)
+    }
+
+    private fun initTextured() {
+        val vs = """
+            attribute vec3 aPos;
+            attribute vec2 aUv;
+            uniform mat4 uMvp;
+            varying vec2 vUv;
+            void main() { gl_Position = uMvp * vec4(aPos, 1.0); vUv = aUv; }
+        """.trimIndent()
+        val fs = """
+            precision mediump float;
+            varying vec2 vUv;
+            uniform sampler2D uTex;
+            uniform float uAlpha;
+            void main() { gl_FragColor = texture2D(uTex, vUv) * uAlpha; }
+        """.trimIndent()
+        texProgram = link(compile(GLES20.GL_VERTEX_SHADER, vs), compile(GLES20.GL_FRAGMENT_SHADER, fs))
+        tPos = GLES20.glGetAttribLocation(texProgram, "aPos")
+        tUv = GLES20.glGetAttribLocation(texProgram, "aUv")
+        tMvp = GLES20.glGetUniformLocation(texProgram, "uMvp")
+        tTex = GLES20.glGetUniformLocation(texProgram, "uTex")
+        tAlpha = GLES20.glGetUniformLocation(texProgram, "uAlpha")
+
+        val data = floatArrayOf(
+            -0.5f, 0.5f, 0f, 0f, 0f,
+            0.5f, 0.5f, 0f, 1f, 0f,
+            0.5f, -0.5f, 0f, 1f, 1f,
+            -0.5f, 0.5f, 0f, 0f, 0f,
+            0.5f, -0.5f, 0f, 1f, 1f,
+            -0.5f, -0.5f, 0f, 0f, 1f
+        )
+        quad = allocFloats(data.size).apply { put(data); position(0) }
+    }
+
+    fun createTexture(): Int {
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        return t[0]
+    }
+
+    fun uploadTexture(tex: Int, bmp: Bitmap) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+    }
+
+    /** Quadro [w]x[h] metros centrado na origem de [model], virado para +Z, com a textura (pré-multiplicada). */
+    fun texturedQuad(vp: FloatArray, model: FloatArray, w: Float, h: Float, tex: Int, alpha: Float = 1f) {
+        Matrix.scaleM(scaled, 0, model, 0, w, h, 1f)
+        Matrix.multiplyMM(mvp, 0, vp, 0, scaled, 0)
+        GLES20.glUseProgram(texProgram)
+        GLES20.glUniformMatrix4fv(tMvp, 1, false, mvp, 0)
+        GLES20.glUniform1f(tAlpha, alpha)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glUniform1i(tTex, 0)
+
+        quad.position(0)
+        GLES20.glEnableVertexAttribArray(tPos)
+        GLES20.glVertexAttribPointer(tPos, 3, GLES20.GL_FLOAT, false, 20, quad)
+        quad.position(3)
+        GLES20.glEnableVertexAttribArray(tUv)
+        GLES20.glVertexAttribPointer(tUv, 2, GLES20.GL_FLOAT, false, 20, quad)
+
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDisableVertexAttribArray(tPos)
+        GLES20.glDisableVertexAttribArray(tUv)
     }
 
     private fun buildCube(): FloatBuffer {

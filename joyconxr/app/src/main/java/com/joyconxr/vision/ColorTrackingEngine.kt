@@ -46,7 +46,7 @@ data class TrackedBlob(
  * Processa em resolução reduzida (largura máxima [workWidth]) para caber no Moto G20.
  */
 class ColorTrackingEngine(
-    var range: HsvRange,
+    @Volatile var range: HsvRange,
     private val workWidth: Int = 320,
     private val minRadiusPx: Float = 4f
 ) {
