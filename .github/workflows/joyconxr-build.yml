@@ -10,6 +10,9 @@ on:
       - 'joyconxr/**'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,3 +39,16 @@ jobs:
         with:
           name: joyconxr-debug-apk
           path: joyconxr/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publicar APK na Release joyconxr-latest
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: |
+          APK=joyconxr/app/build/outputs/apk/debug/app-debug.apk
+          cp "$APK" JoyconXR-debug.apk
+          gh release view joyconxr-latest >/dev/null 2>&1 || \
+            gh release create joyconxr-latest --prerelease --target "$GITHUB_SHA" \
+              --title "JoyconXR (build automático)" --notes "APK de debug gerado pelo Actions."
+          gh release upload joyconxr-latest JoyconXR-debug.apk --clobber
