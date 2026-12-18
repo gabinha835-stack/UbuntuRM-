@@ -1,0 +1,186 @@
+package com.joyconxr.render
+
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import com.joyconxr.bluetooth.JoyConSide
+import com.joyconxr.core.Quaternion
+import com.joyconxr.tracking.Anchor
+import com.joyconxr.tracking.HandPose
+import com.joyconxr.tracking.PositionQuality
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+
+/**
+ * Renderiza a cena. Dois modos:
+ *  - estéreo (VR Box): metade esquerda/direita da tela, câmera na cabeça, sem correção de lente
+ *    (a distorção de barril ainda não foi implementada);
+ *  - normal: 1ª pessoa (câmera na cabeça) ou 3ª pessoa (câmera orbital fixa com a cabeça desenhada).
+ *
+ * Mundo em convenção OpenGL: X direita, Y cima, -Z à frente. O chão fica em y = FLOOR_Y.
+ */
+class VRRenderer : GLSurfaceView.Renderer {
+
+    /** Rotação cabeça -> mundo (matriz 4x4 coluna-principal). Substituir o array inteiro a cada update. */
+    @Volatile var headRotation: FloatArray = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    @Volatile var stereo = false
+    @Volatile var firstPerson = true
+    @Volatile var poseProvider: (() -> Pair<HandPose, HandPose>)? = null
+
+    val left = VirtualController3D(JoyConSide.LEFT)
+    val right = VirtualController3D(JoyConSide.RIGHT)
+
+    private val gl = GlDraw()
+    private var width = 1
+    private var height = 1
+
+    private val proj = FloatArray(16)
+    private val view = FloatArray(16)
+    private val vp = FloatArray(16)
+    private val headInv = FloatArray(16)
+    private val tmp = FloatArray(16)
+    private val model = FloatArray(16)
+    private val rot = FloatArray(16)
+    private val vec = FloatArray(4)
+    private val out = FloatArray(4)
+    private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val gridPts: FloatArray = buildGrid()
+    private val line = FloatArray(6)
+
+    override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
+        gl.init()
+    }
+
+    override fun onSurfaceChanged(unused: GL10?, w: Int, h: Int) {
+        width = w; height = h
+    }
+
+    override fun onDrawFrame(unused: GL10?) {
+        GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
+        poseProvider?.invoke()?.let { (l, r) -> left.pose = l; right.pose = r }
+
+        val head = headRotation
+        Matrix.transposeM(headInv, 0, head, 0)
+
+        if (stereo) {
+            val halfW = width / 2
+            val aspect = halfW.toFloat() / height
+            Matrix.perspectiveM(proj, 0, 90f, aspect, 0.05f, 50f)
+            for (eye in 0..1) {
+                GLES20.glViewport(eye * halfW, 0, halfW, height)
+                val ex = if (eye == 0) -IPD / 2f else IPD / 2f
+                Matrix.setIdentityM(tmp, 0)
+                Matrix.translateM(tmp, 0, -ex, 0f, 0f)
+                Matrix.multiplyMM(view, 0, tmp, 0, headInv, 0)
+                Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+                drawScene(head, drawHead = false)
+            }
+        } else {
+            GLES20.glViewport(0, 0, width, height)
+            Matrix.perspectiveM(proj, 0, 70f, width.toFloat() / height, 0.05f, 50f)
+            if (firstPerson) {
+                System.arraycopy(headInv, 0, view, 0, 16)
+            } else {
+                Matrix.setLookAtM(view, 0, 0f, 0.7f, 2.2f, 0f, -0.5f, -0.5f, 0f, 1f, 0f)
+            }
+            Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+            drawScene(head, drawHead = !firstPerson)
+        }
+    }
+
+    private fun drawScene(head: FloatArray, drawHead: Boolean) {
+        // grade do chão
+        gl.lines(vp, identity, gridPts, gridPts.size, 0.25f, 0.30f, 0.38f, 1f, 1f)
+
+        // eixos X (vermelho), Y (verde), Z (azul) à frente, no chão
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, 0f, FLOOR_Y, -1.5f)
+        axisLine(0.5f, 0f, 0f, 1f, 0.2f, 0.2f)
+        axisLine(0f, 0.5f, 0f, 0.2f, 1f, 0.2f)
+        axisLine(0f, 0f, 0.5f, 0.3f, 0.5f, 1f)
+
+        if (drawHead) {
+            System.arraycopy(head, 0, model, 0, 16)
+            gl.box(vp, model, 0.18f, 0.22f, 0.20f, 0.55f, 0.55f, 0.6f, 0.9f)
+            // "nariz" = direção do olhar (-Z)
+            Matrix.translateM(tmp, 0, model, 0, 0f, 0f, -0.13f)
+            gl.box(vp, tmp, 0.04f, 0.04f, 0.06f, 1f, 0.8f, 0.2f)
+        }
+
+        drawHand(head, left)
+        drawHand(head, right)
+    }
+
+    private fun axisLine(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
+        line[0] = 0f; line[1] = 0f; line[2] = 0f; line[3] = x; line[4] = y; line[5] = z
+        gl.lines(vp, model, line, 6, r, g, b, 1f, 3f)
+    }
+
+    private fun drawHand(head: FloatArray, ctrl: VirtualController3D) {
+        val p = ctrl.pose ?: return
+
+        // posição no mundo
+        var px = p.position.x; var py = p.position.y; var pz = p.position.z
+        if (p.anchor == Anchor.HEAD) {
+            vec[0] = px; vec[1] = py; vec[2] = pz; vec[3] = 1f
+            Matrix.multiplyMV(out, 0, head, 0, vec, 0)
+            px = out[0]; py = out[1]; pz = out[2]
+        }
+
+        // orientação: IMU (Z para cima) -> GL (Y para cima)
+        val q = if (p.orientationValid) QM * p.orientation * QM_INV else Quaternion.IDENTITY
+        quatToMatrix(q, rot)
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, px, py, pz)
+        Matrix.multiplyMM(tmp, 0, model, 0, rot, 0)
+        System.arraycopy(tmp, 0, model, 0, 16)
+
+        ctrl.draw(gl, vp, model)
+
+        // indicador de posição: linha até o chão + cruz no chão. Verde = visual, laranja = mantida, vermelho = sem referência
+        val (r, g, b) = when (p.positionQuality) {
+            PositionQuality.VISUAL -> Triple(0.2f, 1f, 0.3f)
+            PositionQuality.HELD -> Triple(1f, 0.65f, 0.1f)
+            PositionQuality.NONE -> Triple(1f, 0.2f, 0.2f)
+        }
+        line[0] = px; line[1] = py; line[2] = pz; line[3] = px; line[4] = FLOOR_Y; line[5] = pz
+        gl.lines(vp, identity, line, 6, r, g, b, 0.8f, 2f)
+        val c = 0.06f
+        val cross = floatArrayOf(
+            px - c, FLOOR_Y, pz, px + c, FLOOR_Y, pz,
+            px, FLOOR_Y, pz - c, px, FLOOR_Y, pz + c
+        )
+        gl.lines(vp, identity, cross, 12, r, g, b, 1f, 3f)
+    }
+
+    private fun buildGrid(): FloatArray {
+        val n = 6
+        val step = 0.5f
+        val pts = ArrayList<Float>()
+        for (i in -n..n) {
+            val d = i * step
+            pts += listOf(d, FLOOR_Y, -n * step, d, FLOOR_Y, n * step)
+            pts += listOf(-n * step, FLOOR_Y, d, n * step, FLOOR_Y, d)
+        }
+        return pts.toFloatArray()
+    }
+
+    companion object {
+        const val FLOOR_Y = -1.2f
+        const val IPD = 0.063f
+
+        /** Rotação de -90° em torno de X: (x, y, z)_IMU -> (x, z, -y)_GL. */
+        private val QM = Quaternion(0.70710677f, -0.70710677f, 0f, 0f)
+        private val QM_INV = QM.conjugate()
+
+        fun quatToMatrix(q: Quaternion, m: FloatArray) {
+            val w = q.w; val x = q.x; val y = q.y; val z = q.z
+            m[0] = 1f - 2f * (y * y + z * z); m[1] = 2f * (x * y + z * w); m[2] = 2f * (x * z - y * w); m[3] = 0f
+            m[4] = 2f * (x * y - z * w); m[5] = 1f - 2f * (x * x + z * z); m[6] = 2f * (y * z + x * w); m[7] = 0f
+            m[8] = 2f * (x * z + y * w); m[9] = 2f * (y * z - x * w); m[10] = 1f - 2f * (x * x + y * y); m[11] = 0f
+            m[12] = 0f; m[13] = 0f; m[14] = 0f; m[15] = 1f
+        }
+    }
+}

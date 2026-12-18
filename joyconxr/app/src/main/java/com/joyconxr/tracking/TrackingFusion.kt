@@ -46,7 +46,7 @@ data class CameraModel(
  */
 class TrackingFusion(
     private val camera: CameraModel,
-    private val holdMs: Long = 300L
+    var holdMs: Long = 300L
 ) {
     private var lastPos = Vec3()
     private var lastSeenMs = Long.MIN_VALUE

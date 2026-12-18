@@ -1,0 +1,490 @@
+package com.joyconxr
+
+import android.Manifest
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.joyconxr.bluetooth.BluetoothManager
+import com.joyconxr.bluetooth.HidrawTransport
+import com.joyconxr.bluetooth.JoyConSide
+import com.joyconxr.bluetooth.UdpBridgeHub
+import com.joyconxr.core.Quaternion
+import com.joyconxr.render.VRRenderer
+import com.joyconxr.sensors.JoyConSensorManager
+import com.joyconxr.tracking.Anchor
+import com.joyconxr.tracking.CalStep
+import com.joyconxr.tracking.CalibrationManager
+import com.joyconxr.tracking.CameraModel
+import com.joyconxr.tracking.HandPose
+import com.joyconxr.tracking.MotionTrackingEngine
+import com.joyconxr.tracking.PositionQuality
+import com.joyconxr.tracking.TrackingMode
+import com.joyconxr.vision.CameraFrameSource
+import com.joyconxr.vision.ColorSampler
+import com.joyconxr.vision.ColorTrackingEngine
+import com.joyconxr.vision.HsvRange
+import com.joyconxr.vision.TrackedBlob
+import org.opencv.android.OpenCVLoader
+import org.opencv.android.Utils
+import org.opencv.core.Mat
+import org.opencv.core.Point
+import org.opencv.core.Scalar
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+
+class MainActivity : AppCompatActivity(), SensorEventListener {
+
+    enum class Source(val label: String) {
+        NONE("NENHUMA"), ROOT("ROOT"), UDP("PONTE UDP")
+    }
+
+    private lateinit var prefs: SharedPreferences
+    private lateinit var calib: CalibrationManager
+    private lateinit var glView: GLSurfaceView
+    private lateinit var hud: TextView
+    private lateinit var preview: ImageView
+    private lateinit var overlay: FrameLayout
+    private val renderer = VRRenderer()
+
+    private lateinit var btManager: BluetoothManager
+    private lateinit var trackerL: ColorTrackingEngine
+    private lateinit var trackerR: ColorTrackingEngine
+    private var cameraSource: CameraFrameSource? = null
+    private var openCvOk = false
+
+    private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.06f))
+    @Volatile private var camModel: CameraModel? = null
+    @Volatile private var blobL: TrackedBlob? = null
+    @Volatile private var blobR: TrackedBlob? = null
+    @Volatile private var lastPoses: Pair<HandPose, HandPose>? = null
+    private val pendingCapture = AtomicInteger(-1)
+    private var frameCount = 0
+    private var previewMat: Mat? = null
+    private var previewBmp: Bitmap? = null
+    private var fovDeg = 65f
+
+    private var source = Source.NONE
+    private var hub: UdpBridgeHub? = null
+    private var sensorL: JoyConSensorManager? = null
+    private var sensorR: JoyConSensorManager? = null
+
+    // cabeça (rotation vector do celular)
+    private lateinit var sm: SensorManager
+    private val rIn = FloatArray(16)
+    private val rOut = FloatArray(16)
+    private val rCol = FloatArray(16)
+    private val headGl = FloatArray(16)
+    private var headYaw0Deg = 0f
+    private val enuToGl = FloatArray(16).also {
+        it[0] = 1f; it[6] = -1f; it[9] = 1f; it[15] = 1f
+    }
+
+    // testes da calibração
+    private var testStep: CalStep? = null
+    private var baseL: Quaternion? = null
+    private var baseR: Quaternion? = null
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val hudTick = object : Runnable {
+        override fun run() {
+            updateHud()
+            ui.postDelayed(this, 100)
+        }
+    }
+
+    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        startCamera()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+
+        prefs = getSharedPreferences("joyconxr", Context.MODE_PRIVATE)
+        calib = CalibrationManager(prefs)
+        btManager = BluetoothManager(this)
+        source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
+        sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        Matrix.setIdentityM(headGl, 0)
+
+        openCvOk = OpenCVLoader.initLocal()
+        if (openCvOk) {
+            trackerL = ColorTrackingEngine(calib.leftRange)
+            trackerR = ColorTrackingEngine(calib.rightRange)
+        }
+        fovDeg = CameraFrameSource.horizontalFovDeg(this)
+
+        buildUi()
+
+        renderer.poseProvider = {
+            camModel?.let { if (it != engine.camera) engine.camera = it }
+            val poses = engine.update(
+                SystemClock.uptimeMillis(), sensorL?.state, sensorR?.state, blobL, blobR
+            )
+            lastPoses = poses
+            poses
+        }
+
+        val needed = ArrayList<String>()
+        needed += Manifest.permission.CAMERA
+        if (Build.VERSION.SDK_INT >= 31) needed += Manifest.permission.BLUETOOTH_CONNECT
+        val missing = needed.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) startCamera() else permLauncher.launch(missing.toTypedArray())
+
+        startSource()
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun buildUi() {
+        val root = FrameLayout(this)
+        glView = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(2)
+            setRenderer(renderer)
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            setOnTouchListener { _, ev ->
+                if (renderer.stereo && ev.action == MotionEvent.ACTION_DOWN) { setStereo(false); true } else false
+            }
+        }
+        root.addView(glView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+
+        overlay = FrameLayout(this)
+        hud = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x99000000.toInt())
+            textSize = 11f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        overlay.addView(hud, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.62f).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+
+        preview = ImageView(this).apply { setBackgroundColor(0x99000000.toInt()) }
+        overlay.addView(preview, FrameLayout.LayoutParams(dp(160), dp(120), Gravity.BOTTOM or Gravity.END).also {
+            it.bottomMargin = dp(52)
+        })
+
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun btn(label: String, onClick: (Button) -> Unit): Button = Button(this).apply {
+            text = label
+            textSize = 11f
+            isAllCaps = false
+            minWidth = 0; minimumWidth = 0
+            setPadding(dp(10), 0, dp(10), 0)
+            setOnClickListener { onClick(this) }
+            bar.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)))
+        }
+
+        btn("◀") { calib.back() }
+        btn("▶") {
+            if (!calib.next()) toast("Passo ainda não cumprido.")
+            else if (calib.done) toast("Calibração concluída.")
+        }
+        btn("COR ESQ") { pendingCapture.set(0) }
+        btn("COR DIR") { pendingCapture.set(1) }
+        btn("GYRO") { startGyroCalibration() }
+        btn("CENTRO") { recenter() }
+        btn("MARC -") { calib.adjustMarker(-5) }
+        btn("MARC +") { calib.adjustMarker(5) }
+        btn("Modo: ${engine.mode.label}") { b ->
+            val all = TrackingMode.values()
+            engine.mode = all[(engine.mode.ordinal + 1) % all.size]
+            b.text = "Modo: ${engine.mode.label}"
+        }
+        btn("Fonte: ${source.label}") { b ->
+            val all = Source.values()
+            source = all[(source.ordinal + 1) % all.size]
+            prefs.edit().putInt("source", source.ordinal).apply()
+            b.text = "Fonte: ${source.label}"
+            startSource()
+        }
+        btn("Âncora: ${engine.fixedAnchor.name}") { b ->
+            engine.fixedAnchor = if (engine.fixedAnchor == Anchor.HEAD) Anchor.WORLD else Anchor.HEAD
+            b.text = "Âncora: ${engine.fixedAnchor.name}"
+        }
+        btn("1ª/3ª pessoa") { renderer.firstPerson = !renderer.firstPerson }
+        btn("VR BOX") { setStereo(true) }
+
+        val scroll = HorizontalScrollView(this).apply {
+            setBackgroundColor(0x99000000.toInt())
+            addView(bar)
+        }
+        overlay.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+
+        root.addView(overlay, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        setContentView(root)
+    }
+
+    private fun setStereo(on: Boolean) {
+        renderer.stereo = on
+        overlay.visibility = if (on) View.GONE else View.VISIBLE
+        if (on) toast("Toque na tela para sair do modo VR.")
+    }
+
+    private fun toast(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+
+    // ------------------------------------------------------------------ Joy-Cons
+
+    private fun startSource() {
+        stopSource()
+        calib.imuAvailable = source != Source.NONE
+        when (source) {
+            Source.NONE -> {}
+            Source.UDP -> {
+                val h = UdpBridgeHub()
+                hub = h
+                sensorL = JoyConSensorManager(h.left).also { it.start() }
+                sensorR = JoyConSensorManager(h.right).also { it.start() }
+            }
+            Source.ROOT -> {
+                val chosen = source
+                Thread {
+                    val found = HidrawTransport.discover()
+                    runOnUiThread {
+                        if (source != chosen) return@runOnUiThread
+                        if (found.isEmpty()) {
+                            toast("Nenhum Joy-Con em /dev/hidraw (precisa de root e de kernel com HIDRAW).")
+                        }
+                        for (t in found) {
+                            val m = JoyConSensorManager(t).also { it.start() }
+                            if (t.side == JoyConSide.LEFT) sensorL = m else sensorR = m
+                        }
+                    }
+                }.start()
+            }
+        }
+    }
+
+    private fun stopSource() {
+        sensorL?.stop(); sensorR?.stop()
+        sensorL = null; sensorR = null
+        hub?.stop(); hub = null
+    }
+
+    private fun startGyroCalibration() {
+        val l = sensorL; val r = sensorR
+        if (l == null || r == null || !l.state.connected || !r.state.connected) {
+            toast("Conecte os dois Joy-Cons antes de calibrar o giroscópio.")
+            return
+        }
+        l.beginGyroCalibration(); r.beginGyroCalibration()
+        toast("Mantenha os controles parados por 2 s…")
+        ui.postDelayed({ calib.gyroDone = true }, 2000)
+    }
+
+    private fun recenter() {
+        sensorL?.recenterYaw(); sensorR?.recenterYaw()
+        headYaw0Deg = Math.toDegrees(atan2(-headGl[8].toDouble(), headGl[10].toDouble())).toFloat()
+        calib.originSet = true
+    }
+
+    // ------------------------------------------------------------------ câmera
+
+    private fun startCamera() {
+        if (!openCvOk) { toast("OpenCV não inicializou."); return }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            toast("Sem permissão de câmera: color tracking desativado.")
+            return
+        }
+        if (cameraSource != null) return
+        cameraSource = CameraFrameSource(this, this, ::onFrame).also { it.start() }
+    }
+
+    private fun onFrame(rgba: Mat) {
+        val cap = pendingCapture.getAndSet(-1)
+        if (cap >= 0) {
+            val hsv = ColorSampler.sampleCenter(rgba)
+            if (hsv == null) {
+                toast("Não consegui amostrar a cor.")
+            } else {
+                val r = HsvRange.around(hsv.h, hsv.s, hsv.v)
+                calib.markColor(cap, r)
+                if (cap == 0) trackerL.range = r else trackerR.range = r
+                toast("Cor ${if (cap == 0) "ESQ" else "DIR"} salva (H=${hsv.h} S=${hsv.s} V=${hsv.v}).")
+            }
+        }
+
+        blobL = trackerL.process(rgba)
+        blobR = trackerR.process(rgba)
+
+        val cm = CameraModel(fovDeg, rgba.cols(), rgba.rows(), calib.markerDiameterM)
+        if (cm != camModel) camModel = cm
+
+        frameCount++
+        if (!renderer.stereo && frameCount % 5 == 0) updatePreview(rgba)
+    }
+
+    private fun updatePreview(rgba: Mat) {
+        val pm = previewMat ?: Mat().also { previewMat = it }
+        Imgproc.resize(rgba, pm, Size(160.0, 120.0), 0.0, 0.0, Imgproc.INTER_AREA)
+        fun mark(b: TrackedBlob?, c: Scalar) {
+            if (b == null) return
+            Imgproc.circle(pm, Point(b.xNorm * 160.0, b.yNorm * 120.0),
+                (b.radiusPx * 160f / rgba.cols()).toInt().coerceAtLeast(3), c, 2)
+        }
+        mark(blobL, Scalar(0.0, 160.0, 255.0, 255.0))
+        mark(blobR, Scalar(255.0, 60.0, 60.0, 255.0))
+        // mira central usada na captura de cor
+        Imgproc.drawMarker(pm, Point(80.0, 60.0), Scalar(255.0, 255.0, 255.0, 255.0), Imgproc.MARKER_CROSS, 14, 1)
+
+        val bmp = previewBmp ?: Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).also { previewBmp = it }
+        Utils.matToBitmap(pm, bmp)
+        runOnUiThread { preview.setImageBitmap(bmp) }
+    }
+
+    // ------------------------------------------------------------------ HUD / calibração
+
+    private fun angleDeg(a: Quaternion, b: Quaternion): Float {
+        val dot = abs(a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z).coerceAtMost(1f)
+        return Math.toDegrees(2.0 * acos(dot.toDouble())).toFloat()
+    }
+
+    private fun updateHud() {
+        val poses = lastPoses
+        calib.leftConnected = sensorL?.state?.connected == true
+        calib.rightConnected = sensorR?.state?.connected == true
+
+        if (testStep != calib.step) {
+            testStep = calib.step
+            baseL = null; baseR = null
+        }
+        if (poses != null) {
+            val (l, r) = poses
+            if (calib.step == CalStep.TEST_3DOF && l.orientationValid && r.orientationValid) {
+                if (baseL == null) baseL = l.orientation
+                if (baseR == null) baseR = r.orientation
+                if (angleDeg(baseL!!, l.orientation) > 45f && angleDeg(baseR!!, r.orientation) > 45f) calib.rotationOk = true
+            }
+            if (calib.step == CalStep.TEST_6DOF &&
+                l.positionQuality == PositionQuality.VISUAL && r.positionQuality == PositionQuality.VISUAL) {
+                calib.visualOk = true
+            }
+        }
+
+        val sb = StringBuilder()
+        sb.append(calib.step.title)
+        if (calib.done) sb.append("  ✔ concluída")
+        sb.append(if (calib.canAdvance()) "  [pode avançar]" else "  [pendente]").append('\n')
+        sb.append(calib.instruction()).append("\n\n")
+        sb.append("Modo ${engine.mode.label} | Fonte ${source.label} | FOV %.0f° | marcador %.0f mm\n"
+            .format(fovDeg, calib.markerDiameterM * 1000f))
+        if (calib.step == CalStep.CONNECT) {
+            val paired = btManager.pairedJoyCons()
+            sb.append("Pareados no Android: ")
+                .append(if (paired.isEmpty()) "nenhum" else paired.joinToString { it.side.name.take(1) })
+                .append('\n')
+        }
+        if (!openCvOk) sb.append("OpenCV indisponível: sem color tracking.\n")
+        if (poses != null) {
+            sb.append(handLine("ESQ", poses.first, sensorL))
+            sb.append(handLine("DIR", poses.second, sensorR))
+        }
+        hud.text = sb.toString()
+    }
+
+    private fun handLine(name: String, p: HandPose, s: JoyConSensorManager?): String {
+        val st = s?.state
+        val conn = if (st?.connected == true) "IMU ok (bat ${st.battery}/4)" else "sem IMU"
+        val rot = if (p.orientationValid) {
+            val e = p.orientation.toEuler()
+            "rot P%.0f Y%.0f R%.0f".format(e.pitch, e.yaw, e.roll)
+        } else "rot indisponível"
+        val pos = if (p.positionValid) {
+            "pos %.2f %.2f %.2f m %s".format(p.position.x, p.position.y, p.position.z, p.positionQuality.name)
+        } else "pos indisponível (${p.positionQuality.name})"
+        return "$name: $conn | $rot | $pos\n"
+    }
+
+    // ------------------------------------------------------------------ cabeça
+
+    override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR) return
+        SensorManager.getRotationMatrixFromVector(rIn, e.values)
+        val (ax, ay) = when (display?.rotation) {
+            Surface.ROTATION_270 -> Pair(SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X)
+            Surface.ROTATION_0 -> Pair(SensorManager.AXIS_X, SensorManager.AXIS_Y)
+            Surface.ROTATION_180 -> Pair(SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y)
+            else -> Pair(SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X)  // ROTATION_90
+        }
+        SensorManager.remapCoordinateSystem(rIn, ax, ay, rOut)
+        Matrix.transposeM(rCol, 0, rOut, 0)                 // linha-principal -> coluna-principal
+        Matrix.multiplyMM(headGl, 0, enuToGl, 0, rCol, 0)   // ENU -> GL
+
+        val yawFix = FloatArray(16)
+        Matrix.setRotateM(yawFix, 0, headYaw0Deg, 0f, 1f, 0f)
+        val result = FloatArray(16)
+        Matrix.multiplyMM(result, 0, yawFix, 0, headGl, 0)
+        renderer.headRotation = result
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    // ------------------------------------------------------------------ ciclo de vida
+
+    override fun onResume() {
+        super.onResume()
+        glView.onResume()
+        sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)?.let {
+            sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        } ?: toast("Este celular não tem sensor de rotação (rastreio da cabeça indisponível).")
+        ui.post(hudTick)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ui.removeCallbacks(hudTick)
+        sm.unregisterListener(this)
+        glView.onPause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cameraSource?.stop()
+        stopSource()
+        if (openCvOk) { trackerL.release(); trackerR.release() }
+        previewMat?.release()
+    }
+}
