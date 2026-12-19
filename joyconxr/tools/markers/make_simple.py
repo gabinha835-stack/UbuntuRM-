@@ -32,7 +32,7 @@ def draw_marker(d, x0, y0, side, n, solid):
             d.ellipse((px - r, py - r, px + r, py + r), fill=0)
     else:
         d.rectangle(box, outline=g, width=3); d.rectangle(inner, outline=g, width=3)
-        d.text((x0 + t + 10, y0 + 8), "PINTE A FAIXA TODA DE PRETO", fill=g, font=font(26))
+        d.text((x0 + t + 10, y0 + 8), "PINTE A FAIXA E AS BOLINHAS DE PRETO", fill=g, font=font(26))
         for (dx, dy) in DOTS[n]:
             r = R * side; px, py = cx + dx * side, cy - dy * side
             d.ellipse((px - r, py - r, px + r, py + r), outline=g, width=3)
