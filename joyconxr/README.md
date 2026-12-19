@@ -1,4 +1,4 @@
-# Daynew
+# Dayly
 
 Joy-Cons como controles 6DoF em VR/MR no Android (VR Box). Leia `docs/ARCHITECTURE.md`
 antes: ele explica o que funciona, o que depende de root/ponte externa e por que.
@@ -20,8 +20,8 @@ Pontos que podem precisar de ajuste no aparelho:
 
 ## APK
 
-Cada push em `joyconxr/**` roda o Actions e publica `Daynew-debug.apk` na Release
-`daynew-latest`. Local: `gradle assembleDebug` (JDK 17, Android SDK 34).
+Cada push em `joyconxr/**` roda o Actions e publica `Dayly-debug.apk` na Release
+`dayly-latest`. Local: `gradle assembleDebug` (JDK 17, Android SDK 34).
 
 Ponte: `python3 tools/bridge/joycon_udp_bridge.py IP_DO_CELULAR` (Joy-Cons pareados no PC).
 No app, Fonte = PONTE UDP.

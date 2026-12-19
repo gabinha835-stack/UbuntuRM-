@@ -1,4 +1,4 @@
-# Daynew — Arquitetura e limitações reais
+# Dayly — Arquitetura e limitações reais
 
 ## Módulos (pacote `com.joyconxr`)
 

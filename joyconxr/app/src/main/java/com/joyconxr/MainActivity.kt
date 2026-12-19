@@ -195,7 +195,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         handTracker = try {
             HandTrackingEngine(this)
         } catch (e: Throwable) {
-            toast("Hand tracking indisponível; o Daynew vai iniciar sem ele.")
+            toast("Hand tracking indisponível; o Dayly vai iniciar sem ele.")
             null
         }
         fovDeg = CameraFrameSource.horizontalFovDeg(this)

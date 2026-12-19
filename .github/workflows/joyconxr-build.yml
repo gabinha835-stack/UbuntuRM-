@@ -1,4 +1,4 @@
-name: Daynew - Build APK
+name: Dayly - Build APK
 
 on:
   push:
@@ -31,23 +31,23 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Build Daynew APK
+      - name: Build Dayly APK
         run: gradle assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
-          name: daynew-debug-apk
+          name: dayly-debug-apk
           path: joyconxr/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Publicar Daynew na Release daynew-latest
+      - name: Publicar Dayly na Release dayly-latest
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: .
         run: |
           APK=joyconxr/app/build/outputs/apk/debug/app-debug.apk
-          cp "$APK" Daynew-debug.apk
-          gh release view daynew-latest >/dev/null 2>&1 || \
-            gh release create daynew-latest --prerelease --target "$GITHUB_SHA" \
-              --title "Daynew (build automático)" --notes "APK de debug do Daynew."
-          gh release upload daynew-latest Daynew-debug.apk --clobber
+          cp "$APK" Dayly-debug.apk
+          gh release view dayly-latest >/dev/null 2>&1 || \
+            gh release create dayly-latest --prerelease --target "$GITHUB_SHA" \
+              --title "Dayly (build automático)" --notes "APK de debug do Dayly."
+          gh release upload dayly-latest Dayly-debug.apk --clobber
