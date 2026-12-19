@@ -25,13 +25,17 @@ import kotlin.math.sqrt
  * [TrackedBlob.rotation]: matriz 3x3 linha-principal marcador -> câmera
  * (câmera: X direita, Y baixo, Z à frente; marcador: X direita, Y para o topo, Z para fora).
  */
-class ArucoTrackingEngine(private val sideM: Float = SIDE_M) : AutoCloseable {
+class ArucoTrackingEngine(sideM: Float = SIDE_M) : AutoCloseable {
+
+    /** Lado do quadrado preto impresso/desenhado, em metros. Pode mudar em execução. */
+    @Volatile var sideM: Float = sideM
+        set(v) { field = v; rebuildObj() }
 
     private val detector: ArucoDetector
     private val gray = Mat()
     private val camMat = Mat(3, 3, CvType.CV_64F)
     private val dist = MatOfDouble(0.0, 0.0, 0.0, 0.0)
-    private val obj: MatOfPoint3f
+    private var obj: MatOfPoint3f = MatOfPoint3f()
     private val rvec = Mat()
     private val tvec = Mat()
     private val rot = Mat()
@@ -40,6 +44,10 @@ class ArucoTrackingEngine(private val sideM: Float = SIDE_M) : AutoCloseable {
         val params = DetectorParameters()
         params.set_cornerRefinementMethod(1)   // CORNER_REFINE_SUBPIX
         detector = ArucoDetector(Objdetect.getPredefinedDictionary(Objdetect.DICT_4X4_50), params, RefineParameters())
+        rebuildObj()
+    }
+
+    private fun rebuildObj() {
         val h = sideM / 2.0
         // ordem dos cantos do ArUco: topo-esq, topo-dir, base-dir, base-esq
         obj = MatOfPoint3f(Point3(-h, h, 0.0), Point3(h, h, 0.0), Point3(h, -h, 0.0), Point3(-h, -h, 0.0))

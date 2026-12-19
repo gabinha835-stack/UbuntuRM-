@@ -209,7 +209,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             trackerL = ColorTrackingEngine(calib.leftRange)
             trackerR = ColorTrackingEngine(calib.rightRange)
         }
-        aruco = try { ArucoTrackingEngine() } catch (e: Throwable) { toast("ArUco indisponível: ${e.javaClass.simpleName}"); null }
+        aruco = try { ArucoTrackingEngine(prefs.getInt("arucoMm", 50) / 1000f) } catch (e: Throwable) { toast("ArUco indisponível: ${e.javaClass.simpleName}"); null }
         handTracker = try {
             HandTrackingEngine(this)
         } catch (e: Throwable) {
@@ -382,6 +382,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             b.text = if (arucoEnabled) "ARUCO: ON" else "ARUCO: OFF"
         }
         cfg("Tela", "MARCADORES") { showMarkers() }
+        cfg("Rastreio", "MARCADOR: ${(prefs.getInt("arucoMm", 50))} mm") { b ->
+            val opts = intArrayOf(50, 80, 100, 120, 150)
+            val cur = prefs.getInt("arucoMm", 50)
+            val next = opts[(opts.indexOf(cur).coerceAtLeast(0) + 1) % opts.size]
+            prefs.edit().putInt("arucoMm", next).apply()
+            aruco?.sideM = next / 1000f
+            b.text = "MARCADOR: $next mm"
+            toast("Lado do quadrado preto: $next mm. Tem que ser a medida real do que você imprimiu ou desenhou.")
+        }
         cfg("Entrada", "SHIZUKU") { onShizukuButton() }
         cfg("Calibração", "GYRO") { startGyroCalibration() }
         cfg("Calibração", "EIXOS") { onAxisButton() }

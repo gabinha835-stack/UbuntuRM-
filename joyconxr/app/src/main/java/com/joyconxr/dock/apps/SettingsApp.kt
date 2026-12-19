@@ -35,8 +35,8 @@ class SettingsApp(
         val col = i % 2
         val row = i / 2
         val left = 240f + col * 388f
-        val top = 84f + row * 96f
-        return RectF(left, top, left + 372f, top + 84f)
+        val top = 80f + row * 80f
+        return RectF(left, top, left + 372f, top + 72f)
     }
 
     override fun render(c: Canvas, w: Int, h: Int, dtMs: Long) {
