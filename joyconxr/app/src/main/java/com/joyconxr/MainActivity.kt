@@ -54,7 +54,9 @@ import com.joyconxr.dock.apps.ColorsApp
 import com.joyconxr.dock.apps.ModelsApp
 import com.joyconxr.dock.apps.PaintApp
 import com.joyconxr.dock.apps.PongApp
+import com.joyconxr.dock.apps.CfgItem
 import com.joyconxr.dock.apps.SaberApp
+import com.joyconxr.dock.apps.SettingsApp
 import com.joyconxr.bluetooth.JoyConTransport
 import com.joyconxr.render.ControllerModels
 import com.joyconxr.render.GlbModel
@@ -115,6 +117,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var trackerR: ColorTrackingEngine
     private var cameraSource: CameraFrameSource? = null
     private var openCvOk = false
+    private val cfgItems = ArrayList<CfgItem>()
     private var aruco: ArucoTrackingEngine? = null
     @Volatile private var arucoEnabled = true
     @Volatile private var arucoBlobL: TrackedBlob? = null
@@ -222,6 +225,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { side -> modelIdx[side] },
                     { side, idx -> applyModel(side, idx) }
                 ),
+                SettingsApp(cfgItems, listOf("Rastreio", "Calibração", "Entrada", "Tela")),
                 SaberApp(
                     renderer.game,
                     { bpm -> renderer.game.requestStart(bpm); dock?.visible = false },
@@ -315,6 +319,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         })
 
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun cfg(group: String, label: String, onClick: (CfgItem) -> Unit) {
+            cfgItems += CfgItem(group, label, onClick)
+        }
         fun btn(label: String, onClick: (Button) -> Unit): Button = Button(this).apply {
             text = label
             textSize = 11f
@@ -325,19 +332,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             bar.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)))
         }
 
-        btn("◀") { calib.back() }
-        btn("▶") {
+        cfg("Calibração", "◀") { calib.back() }
+        cfg("Calibração", "▶") {
             if (!calib.next()) toast("Passo ainda não cumprido.")
             else if (calib.done) toast("Calibração concluída.")
         }
-        btn("MÃO: OFF") { b ->
+        cfg("Rastreio", "MÃO: OFF") { b ->
             handTrackingEnabled = !handTrackingEnabled && handTracker != null
             if (!handTrackingEnabled) { handBlobL = null; handBlobR = null }
             b.text = if (handTrackingEnabled) "MÃO: ON" else "MÃO: OFF"
             if (handTracker == null) toast("MediaPipe não foi inicializado; use o rastreio por cor.")
         }
-        btn("AMBIENTE: OFF") { b ->
-            if (!openCvOk) { toast("OpenCV indisponível."); return@btn }
+        cfg("Rastreio", "AMBIENTE: OFF") { b ->
+            if (!openCvOk) { toast("OpenCV indisponível."); return@cfg }
             if (trackerL.hasBackground || trackerR.hasBackground) {
                 trackerL.clearBackground(); trackerR.clearBackground()
                 b.text = "AMBIENTE: OFF"; toast("Ambiente esquecido.")
@@ -347,47 +354,49 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 toast("Ambiente memorizado. Tire os Joy-Cons da imagem ao tocar; objetos dessa cor serão ignorados.")
             }
         }
-        btn("COR ESQ") { pendingCapture.set(0) }
-        btn("COR DIR") { pendingCapture.set(1) }
-        btn("PRESET ESQ") { showPresetDialog(0) }
-        btn("PRESET DIR") { showPresetDialog(1) }
+        cfg("Rastreio", "COR ESQ") { pendingCapture.set(0) }
+        cfg("Rastreio", "COR DIR") { pendingCapture.set(1) }
+        cfg("Tela", "PRESET ESQ") { showPresetDialog(0) }
+        cfg("Tela", "PRESET DIR") { showPresetDialog(1) }
         btn("DOCK") { dock?.toggle() }
-        btn("CABEÇA: ${if (forceDigital) "DIGITAL" else "AUTO"}") { b ->
+        cfg("Entrada", "CABEÇA: ${if (forceDigital) "DIGITAL" else "AUTO"}") { b ->
             forceDigital = !forceDigital
             prefs.edit().putBoolean("forceDigital", forceDigital).apply()
             b.text = if (forceDigital) "CABEÇA: DIGITAL" else "CABEÇA: AUTO"
             startHeadSensors()
             toast("Cabeça: $headMode")
         }
-        btn("ARUCO: ON") { b ->
+        cfg("Rastreio", "ARUCO: ON") { b ->
             arucoEnabled = !arucoEnabled && aruco != null
             if (!arucoEnabled) { arucoBlobL = null; arucoBlobR = null }
             b.text = if (arucoEnabled) "ARUCO: ON" else "ARUCO: OFF"
         }
-        btn("MARCADORES") { showMarkers() }
-        btn("SHIZUKU") { onShizukuButton() }
-        btn("GYRO") { startGyroCalibration() }
-        btn("EIXOS") { onAxisButton() }
-        btn("CENTRO") { recenter() }
-        btn("MARC -") { calib.adjustMarker(-5) }
-        btn("MARC +") { calib.adjustMarker(5) }
-        btn("Modo: ${engine.mode.label}") { b ->
+        cfg("Tela", "MARCADORES") { showMarkers() }
+        cfg("Entrada", "SHIZUKU") { onShizukuButton() }
+        cfg("Calibração", "GYRO") { startGyroCalibration() }
+        cfg("Calibração", "EIXOS") { onAxisButton() }
+        cfg("Calibração", "CENTRO") { recenter() }
+        cfg("Rastreio", "MARC -") { calib.adjustMarker(-5) }
+        cfg("Rastreio", "MARC +") { calib.adjustMarker(5) }
+        cfg("Rastreio", "Modo: ${engine.mode.label}") { b ->
             val all = TrackingMode.values()
             engine.mode = all[(engine.mode.ordinal + 1) % all.size]
             b.text = "Modo: ${engine.mode.label}"
         }
-        btn("Fonte: ${source.label}") { b ->
+        cfg("Entrada", "Fonte: ${source.label}") { b ->
             val all = Source.values()
             source = all[(source.ordinal + 1) % all.size]
             prefs.edit().putInt("source", source.ordinal).apply()
             b.text = "Fonte: ${source.label}"
             startSource()
         }
-        btn("Âncora: ${engine.fixedAnchor.name}") { b ->
+        cfg("Rastreio", "Âncora: ${engine.fixedAnchor.name}") { b ->
             engine.fixedAnchor = if (engine.fixedAnchor == Anchor.HEAD) Anchor.WORLD else Anchor.HEAD
             b.text = "Âncora: ${engine.fixedAnchor.name}"
         }
-        btn("1ª/3ª pessoa") { renderer.firstPerson = !renderer.firstPerson }
+        cfg("Tela", "1ª/3ª pessoa") { renderer.firstPerson = !renderer.firstPerson }
+        cfg("Tela", "VR BOX") { setStereo(true) }
+        btn("⚙ CONFIG") { dock?.postOpenApp("settings") }
         btn("VR BOX") { setStereo(true) }
 
         val scroll = HorizontalScrollView(this).apply {
