@@ -41,8 +41,27 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
 
+    // MediaPipe Tasks Vision: detecção de mãos em tempo real
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
+
     // OpenCV oficial no Maven Central (>= 4.9.0)
     implementation("org.opencv:opencv:4.9.0")
 
     testImplementation("junit:junit:4.13.2")
 }
+
+
+// Baixa o modelo oficial de hand landmark para incluí-lo nos assets do APK.
+val handLandmarkerModel = layout.projectDirectory.file("src/main/assets/hand_landmarker.task")
+val downloadHandLandmarkerModel by tasks.registering {
+    outputs.file(handLandmarkerModel)
+    doLast {
+        if (!handLandmarkerModel.asFile.exists()) {
+            handLandmarkerModel.asFile.parentFile.mkdirs()
+            java.net.URL("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task").openStream().use { input ->
+                handLandmarkerModel.asFile.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(downloadHandLandmarkerModel) }
