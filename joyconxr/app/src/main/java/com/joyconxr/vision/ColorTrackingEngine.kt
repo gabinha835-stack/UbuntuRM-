@@ -37,7 +37,7 @@ data class TrackedBlob(
     /** 0..1: circularidade × preenchimento. Baixo = provavelmente não é o marcador. */
     val confidence: Float,
     /** Diâmetro físico estimado da referência rastreada, em metros. */
-    val physicalDiameterM: Float = 0.06f
+    val physicalDiameterM: Float? = null
 )
 
 /**
