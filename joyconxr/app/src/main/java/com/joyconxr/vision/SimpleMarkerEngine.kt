@@ -11,7 +11,6 @@ import org.opencv.core.Point
 import org.opencv.core.Point3
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
-import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -22,9 +21,11 @@ import kotlin.math.hypot
  * A metade com as bolinhas é o TOPO (a frente do controle). Não precisa de perfeição:
  * traço torto, espessura irregular e bolinhas de tamanhos diferentes são aceitos.
  *
- * Detecção: binariza (adaptativo, depois Otsu), acha contornos com hierarquia
- * (borda externa -> buraco -> bolinhas), exige um quadrilátero convexo, conta as bolinhas e
- * usa os 4 cantos externos para solvePnP (posição e orientação).
+ * Detecção: procura o quadrado BRANCO de dentro da borda (papel mais claro que o traço), em vários
+ * níveis de limiar (funciona com lápis, caneta, sombra e fundo escuro, sem margem branca em volta),
+ * exige um quadrilátero convexo, conta as bolinhas escuras dentro dele e usa os 4 cantos desse
+ * quadrado interno para solvePnP (posição e orientação). O quadrado interno mede [INNER_RATIO] do lado
+ * externo (o do gabarito: borda de 14% de cada lado).
  * Resultado no mesmo formato de [ArucoTrackingEngine] (cantos TL, TR, BR, BL; Z para fora).
  */
 class SimpleMarkerEngine(@Volatile var sideM: Float = 0.05f) : AutoCloseable {
@@ -46,31 +47,23 @@ class SimpleMarkerEngine(@Volatile var sideM: Float = 0.05f) : AutoCloseable {
         Imgproc.cvtColor(frameRgba, gray, Imgproc.COLOR_RGBA2GRAY)
         Imgproc.GaussianBlur(gray, blur, Size(5.0, 5.0), 0.0)
 
-        var cands: List<Cand> = emptyList()
-        for (pass in 0..1) {
-            if (pass == 0) {
-                var block = (minOf(gray.cols(), gray.rows()) / 8) or 1
-                if (block < 31) block = 31
-                Imgproc.adaptiveThreshold(blur, bin, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                    Imgproc.THRESH_BINARY_INV, block, 14.0)
-            } else {
-                Imgproc.threshold(blur, bin, 0.0, 255.0, Imgproc.THRESH_BINARY_INV or Imgproc.THRESH_OTSU)
+        // varre limiares: o papel de dentro é mais claro que a borda e as bolinhas
+        val best = HashMap<Int, Cand>()
+        for (t in THRESHOLDS) {
+            Imgproc.threshold(blur, bin, t, 255.0, Imgproc.THRESH_BINARY)
+            Imgproc.morphologyEx(bin, bin, Imgproc.MORPH_OPEN, kernel)   // tira pontinhos claros isolados
+            for (c in find()) {
+                val old = best[c.id]
+                if (old == null || c.area > old.area) best[c.id] = c
             }
-            Imgproc.morphologyEx(bin, bin, Imgproc.MORPH_CLOSE, kernel)   // fecha as falhas do lápis
-            cands = find()
-            if (cands.isNotEmpty()) break
+            if (best.containsKey(1) && best.containsKey(2)) break
         }
-        if (cands.isEmpty()) return Pair(null, null)
+        if (best.isEmpty()) return Pair(null, null)
 
         val w = gray.cols().toDouble(); val h = gray.rows().toDouble()
         camMat.put(0, 0, focalPx.toDouble(), 0.0, w / 2.0, 0.0, focalPx.toDouble(), h / 2.0, 0.0, 0.0, 1.0)
-        var left: TrackedBlob? = null
-        var right: TrackedBlob? = null
-        for (id in 1..2) {
-            val c = cands.filter { it.id == id }.maxByOrNull { it.area } ?: continue
-            val blob = pose(c.corners, focalPx, w, h) ?: continue
-            if (id == 1) left = blob else right = blob
-        }
+        val left = best[1]?.let { pose(it.corners, focalPx, w, h) }
+        val right = best[2]?.let { pose(it.corners, focalPx, w, h) }
         return Pair(left, right)
     }
 
@@ -86,15 +79,8 @@ class SimpleMarkerEngine(@Volatile var sideM: Float = 0.05f) : AutoCloseable {
             val hv = Array(n) { hier.get(0, it) }   // [next, prev, firstChild, parent]
             for (i in 0 until n) {
                 val area = areas[i]
-                if (area < 500.0) continue
-                val child = hv[i][2].toInt()
-                if (child < 0) continue
-                // o primeiro filho pode não ser o buraco certo: escolhe o maior filho direto
-                var hole = child
-                var j = child
-                while (j >= 0) { if (areas[j] > areas[hole]) hole = j; j = hv[j][0].toInt() }
-                val ratio = areas[hole] / area
-                if (ratio < 0.25 || ratio > 0.85) continue
+                if (area < 600.0) continue
+                if (hv[i][2] < 0) continue          // sem buracos = sem bolinhas
 
                 val c2f = MatOfPoint2f(*contours[i].toArray())
                 val approx = MatOfPoint2f()
@@ -103,16 +89,15 @@ class SimpleMarkerEngine(@Volatile var sideM: Float = 0.05f) : AutoCloseable {
                 val convex = pts.size == 4 && Imgproc.isContourConvex(MatOfPoint(*pts))
                 c2f.release(); approx.release()
                 if (!convex) continue
-                // formato aproximadamente quadrado (perspectiva tolerada)
                 val sides = DoubleArray(4) { hypot(pts[it].x - pts[(it + 1) % 4].x, pts[it].y - pts[(it + 1) % 4].y) }
                 if (sides.max() / sides.min().coerceAtLeast(1.0) > 2.2) continue
 
-                // bolinhas: contornos filhos diretos do buraco, de tamanho razoável
+                // bolinhas = buracos escuros do quadrado branco, de tamanho razoável
                 val dots = ArrayList<Point>()
-                var d = hv[hole][2].toInt()
+                var d = hv[i][2].toInt()
                 while (d >= 0) {
                     val a = areas[d]
-                    if (a > 0.008 * areas[hole] && a < 0.18 * areas[hole]) {
+                    if (a > 0.008 * area && a < 0.25 * area) {
                         val m = Imgproc.moments(contours[d])
                         if (m.m00 > 0) dots += Point(m.m10 / m.m00, m.m01 / m.m00)
                     }
@@ -147,7 +132,7 @@ class SimpleMarkerEngine(@Volatile var sideM: Float = 0.05f) : AutoCloseable {
     }
 
     private fun pose(corners: Array<Point>, focalPx: Float, w: Double, h: Double): TrackedBlob? {
-        val hs = sideM / 2.0
+        val hs = sideM * INNER_RATIO / 2.0
         val obj = MatOfPoint3f(Point3(-hs, hs, 0.0), Point3(hs, hs, 0.0), Point3(hs, -hs, 0.0), Point3(-hs, -hs, 0.0))
         val img = MatOfPoint2f(*corners)
         val ok = Calib3d.solvePnP(obj, img, camMat, dist, rvec, tvec, false, Calib3d.SOLVEPNP_IPPE_SQUARE)
@@ -162,9 +147,9 @@ class SimpleMarkerEngine(@Volatile var sideM: Float = 0.05f) : AutoCloseable {
         return TrackedBlob(
             xNorm = (u / w).toFloat().coerceIn(0f, 1f),
             yNorm = (v / h).toFloat().coerceIn(0f, 1f),
-            radiusPx = (focalPx * (sideM / 2f) / t[2]).toFloat(),
+            radiusPx = (focalPx * (sideM * INNER_RATIO / 2f) / t[2]).toFloat(),
             confidence = 0.9f,
-            physicalDiameterM = sideM,
+            physicalDiameterM = sideM * INNER_RATIO,
             rotation = FloatArray(9) { r[it].toFloat() }
         )
     }
@@ -174,6 +159,9 @@ class SimpleMarkerEngine(@Volatile var sideM: Float = 0.05f) : AutoCloseable {
         rvec.release(); tvec.release(); rot.release(); kernel.release()
     }
 
-    @Suppress("unused")
-    private fun near(a: Double, b: Double) = abs(a - b) < 1e-6
+    companion object {
+        /** Lado do quadrado branco interno / lado externo (borda de 14% de cada lado no gabarito). */
+        const val INNER_RATIO = 0.72f
+        private val THRESHOLDS = doubleArrayOf(170.0, 150.0, 190.0, 130.0, 210.0, 110.0)
+    }
 }

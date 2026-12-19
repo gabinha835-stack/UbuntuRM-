@@ -42,7 +42,7 @@ def sheet(solid):
     im = Image.new("L", (W, H), 255); d = ImageDraw.Draw(im)
     d.text((int(15 * MM), int(8 * MM)), "Marcador simples" + (" (impressão)" if solid else " (desenhar à mão)"), fill=0, font=font(52))
     d.text((int(15 * MM), int(19 * MM)),
-           "Quadrado externo = 100 mm. Bolinhas no TOPO = frente do Joy-Con. Deixe 15 mm de margem branca ao recortar.",
+           "Quadrado externo = 100 mm. Bolinhas no TOPO = frente do Joy-Con. O app usa o quadrado BRANCO de dentro: a borda e as bolinhas precisam ser mais escuras que o papel.",
            fill=60, font=font(26))
     side = round(S_MM * MM)
     y = int(32 * MM)
