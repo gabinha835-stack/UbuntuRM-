@@ -120,6 +120,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val cfgItems = ArrayList<CfgItem>()
     private var aruco: ArucoTrackingEngine? = null
     @Volatile private var arucoEnabled = true
+    @Volatile private var colorEnabled = false   // padrão: marcador ArUco ligado, cor desligada
     @Volatile private var arucoBlobL: TrackedBlob? = null
     @Volatile private var arucoBlobR: TrackedBlob? = null
     private val markerQ = arrayOfNulls<com.joyconxr.core.Quaternion>(2)
@@ -198,6 +199,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         btManager = BluetoothManager(this)
         source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
         forceDigital = prefs.getBoolean("forceDigital", false)
+        arucoEnabled = prefs.getBoolean("arucoEnabled", true)
+        colorEnabled = prefs.getBoolean("colorEnabled", false)
         sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         Matrix.setIdentityM(headGl, 0)
 
@@ -366,8 +369,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             startHeadSensors()
             toast("Cabeça: $headMode")
         }
-        cfg("Rastreio", "ARUCO: ON") { b ->
+        cfg("Rastreio", "COR: ${if (colorEnabled) "ON" else "OFF"}") { b ->
+            colorEnabled = !colorEnabled
+            prefs.edit().putBoolean("colorEnabled", colorEnabled).apply()
+            if (!colorEnabled) { blobL = null; blobR = null }
+            b.text = if (colorEnabled) "COR: ON" else "COR: OFF"
+        }
+        cfg("Rastreio", "ARUCO: ${if (arucoEnabled) "ON" else "OFF"}") { b ->
             arucoEnabled = !arucoEnabled && aruco != null
+            prefs.edit().putBoolean("arucoEnabled", arucoEnabled).apply()
             if (!arucoEnabled) { arucoBlobL = null; arucoBlobR = null }
             b.text = if (arucoEnabled) "ARUCO: ON" else "ARUCO: OFF"
         }
@@ -690,8 +700,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 toast("ArUco falhou e foi desativado: ${e.javaClass.simpleName}")
             }
         } else { arucoBlobL = null; arucoBlobR = null }
-        blobL = trackerL.process(rgba)
-        blobR = trackerR.process(rgba)
+        if (colorEnabled) {
+            blobL = trackerL.process(rgba)
+            blobR = trackerR.process(rgba)
+        } else { blobL = null; blobR = null }
         // cores parecidas (ex.: menta e azul-céu): os dois rastreadores podem travar no mesmo Joy-Con
         val bl = blobL; val br = blobR
         if (bl != null && br != null &&
