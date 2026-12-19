@@ -184,8 +184,8 @@ class DockRenderer(private val gl: GlDraw) {
         }
 
         // rolagem pelo analógico do controle que aponta
-        if (src != null && target == Dock.TARGET_WINDOW) {
-            val sy = src.stick.second
+        if (target == Dock.TARGET_WINDOW) {
+            val sy = (src ?: right).stick.second
             if (abs(sy) > 0.25f) dock.postScroll(-sy * 40f)
         }
     }

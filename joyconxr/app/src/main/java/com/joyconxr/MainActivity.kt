@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
@@ -41,6 +42,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.joyconxr.bluetooth.BluetoothManager
 import com.joyconxr.bluetooth.HidrawTransport
+import com.joyconxr.bluetooth.JoyConButtons
 import com.joyconxr.bluetooth.JoyConSide
 import com.joyconxr.bluetooth.UdpBridgeHub
 import com.joyconxr.core.Quaternion
@@ -66,6 +68,7 @@ import com.joyconxr.tracking.HandPose
 import com.joyconxr.tracking.MotionTrackingEngine
 import com.joyconxr.tracking.PositionQuality
 import com.joyconxr.tracking.TrackingMode
+import com.joyconxr.input.GamepadInput
 import com.joyconxr.vision.CameraFrameSource
 import com.joyconxr.vision.ColorSampler
 import com.joyconxr.vision.ColorTrackingEngine
@@ -126,6 +129,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private var source = Source.NONE
     private var hub: UdpBridgeHub? = null
+    private lateinit var gamepad: GamepadInput
     private var sensorL: JoyConSensorManager? = null
     private var sensorR: JoyConSensorManager? = null
 
@@ -194,6 +198,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         fovDeg = CameraFrameSource.horizontalFovDeg(this)
 
+        gamepad = GamepadInput(this)
         buildUi()
 
         val dk = Dock(
@@ -222,8 +227,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val poses = engine.update(
                 SystemClock.uptimeMillis(), sensorL?.state, sensorR?.state, blobL ?: handBlobL, blobR ?: handBlobR
             )
-            lastPoses = poses
-            poses
+            val merged = if (gamepad.connected) Pair(
+                poses.first.copy(
+                    buttons = JoyConButtons(poses.first.buttons.raw or gamepad.buttonsLeft().raw),
+                    stick = if (gamepad.stickLeft() != Pair(0f, 0f)) gamepad.stickLeft() else poses.first.stick
+                ),
+                poses.second.copy(
+                    buttons = JoyConButtons(poses.second.buttons.raw or gamepad.buttonsRight().raw),
+                    stick = if (gamepad.stickRight() != Pair(0f, 0f)) gamepad.stickRight() else poses.second.stick
+                )
+            ) else poses
+            lastPoses = merged
+            merged
         }
 
         val needed = ArrayList<String>()
@@ -730,6 +745,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // ------------------------------------------------------------------ cabeça
 
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.keyCode != KeyEvent.KEYCODE_BACK && gamepad.onKey(e)) return true
+        return super.dispatchKeyEvent(e)
+    }
+
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+        if (gamepad.onMotion(e)) return true
+        return super.dispatchGenericMotionEvent(e)
+    }
+
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR) return
         SensorManager.getRotationMatrixFromVector(rIn, e.values)
@@ -760,11 +785,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)?.let {
             sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         } ?: toast("Este celular não tem sensor de rotação (rastreio da cabeça indisponível).")
+        gamepad.start()
         ui.post(hudTick)
     }
 
     override fun onPause() {
         super.onPause()
+        gamepad.stop()
         ui.removeCallbacks(hudTick)
         sm.unregisterListener(this)
         glView.onPause()
