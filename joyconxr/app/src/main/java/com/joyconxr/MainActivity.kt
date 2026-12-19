@@ -64,6 +64,7 @@ import com.joyconxr.vision.CameraFrameSource
 import com.joyconxr.vision.ColorSampler
 import com.joyconxr.vision.ColorTrackingEngine
 import com.joyconxr.vision.HsvRange
+import com.joyconxr.vision.HandTrackingEngine
 import com.joyconxr.vision.JoyConColor
 import com.joyconxr.vision.JoyConColors
 import com.joyconxr.vision.TrackedBlob
@@ -101,6 +102,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var trackerR: ColorTrackingEngine
     private var cameraSource: CameraFrameSource? = null
     private var openCvOk = false
+    private var handTracker: HandTrackingEngine? = null
+    @Volatile private var handBlobL: TrackedBlob? = null
+    @Volatile private var handBlobR: TrackedBlob? = null
+    @Volatile private var handTrackingEnabled = true
 
     private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.06f))
     @Volatile private var camModel: CameraModel? = null
@@ -167,6 +172,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             trackerL = ColorTrackingEngine(calib.leftRange)
             trackerR = ColorTrackingEngine(calib.rightRange)
         }
+        handTracker = try { HandTrackingEngine(this) } catch (e: Exception) { toast("Hand tracking indisponível: ${e.message}"); null }
         fovDeg = CameraFrameSource.horizontalFovDeg(this)
 
         buildUi()
@@ -189,7 +195,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.poseProvider = {
             camModel?.let { if (it != engine.camera) engine.camera = it }
             val poses = engine.update(
-                SystemClock.uptimeMillis(), sensorL?.state, sensorR?.state, blobL, blobR
+                SystemClock.uptimeMillis(), sensorL?.state, sensorR?.state, blobL ?: handBlobL, blobR ?: handBlobR
             )
             lastPoses = poses
             poses
@@ -261,6 +267,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         btn("▶") {
             if (!calib.next()) toast("Passo ainda não cumprido.")
             else if (calib.done) toast("Calibração concluída.")
+        }
+        btn("MÃO: ON") { b ->
+            handTrackingEnabled = !handTrackingEnabled
+            if (!handTrackingEnabled) { handBlobL = null; handBlobR = null }
+            b.text = if (handTrackingEnabled) "MÃO: ON" else "MÃO: OFF"
         }
         btn("COR ESQ") { pendingCapture.set(0) }
         btn("COR DIR") { pendingCapture.set(1) }
@@ -399,6 +410,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         blobL = trackerL.process(rgba)
         blobR = trackerR.process(rgba)
+        if (handTrackingEnabled) {
+            val hands = handTracker?.process(rgba) ?: Pair(null, null)
+            handBlobL = hands.first
+            handBlobR = hands.second
+        } else {
+            handBlobL = null
+            handBlobR = null
+        }
 
         val cm = CameraModel(fovDeg, rgba.cols(), rgba.rows(), calib.markerDiameterM)
         if (cm != camModel) camModel = cm
@@ -415,8 +434,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             Imgproc.circle(pm, Point(b.xNorm * 160.0, b.yNorm * 120.0),
                 (b.radiusPx * 160f / rgba.cols()).toInt().coerceAtLeast(3), c, 2)
         }
-        mark(blobL, Scalar(0.0, 160.0, 255.0, 255.0))
-        mark(blobR, Scalar(255.0, 60.0, 60.0, 255.0))
+        mark(blobL ?: handBlobL, Scalar(0.0, 220.0, 255.0, 255.0))
+        mark(blobR ?: handBlobR, Scalar(255.0, 80.0, 220.0, 255.0))
         // mira central usada na captura de cor
         Imgproc.drawMarker(pm, Point(80.0, 60.0), Scalar(255.0, 255.0, 255.0, 255.0), Imgproc.MARKER_CROSS, 14, 1)
 
@@ -599,6 +618,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         cameraSource?.stop()
         stopSource()
         if (openCvOk) { trackerL.release(); trackerR.release() }
+        handTracker?.close()
         previewMat?.release()
     }
 }
