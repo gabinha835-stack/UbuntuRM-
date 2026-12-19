@@ -105,7 +105,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var handTracker: HandTrackingEngine? = null
     @Volatile private var handBlobL: TrackedBlob? = null
     @Volatile private var handBlobR: TrackedBlob? = null
-    @Volatile private var handTrackingEnabled = true
+    @Volatile private var handTrackingEnabled = false
 
     private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.06f))
     @Volatile private var camModel: CameraModel? = null
@@ -172,7 +172,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             trackerL = ColorTrackingEngine(calib.leftRange)
             trackerR = ColorTrackingEngine(calib.rightRange)
         }
-        handTracker = try { HandTrackingEngine(this) } catch (e: Exception) { toast("Hand tracking indisponível: ${e.message}"); null }
+        handTracker = try {
+            HandTrackingEngine(this)
+        } catch (e: Throwable) {
+            toast("Hand tracking indisponível; o Daynew vai iniciar sem ele.")
+            null
+        }
         fovDeg = CameraFrameSource.horizontalFovDeg(this)
 
         buildUi()
@@ -268,10 +273,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (!calib.next()) toast("Passo ainda não cumprido.")
             else if (calib.done) toast("Calibração concluída.")
         }
-        btn("MÃO: ON") { b ->
-            handTrackingEnabled = !handTrackingEnabled
+        btn("MÃO: OFF") { b ->
+            handTrackingEnabled = !handTrackingEnabled && handTracker != null
             if (!handTrackingEnabled) { handBlobL = null; handBlobR = null }
             b.text = if (handTrackingEnabled) "MÃO: ON" else "MÃO: OFF"
+            if (handTracker == null) toast("MediaPipe não foi inicializado; use o rastreio por cor.")
         }
         btn("COR ESQ") { pendingCapture.set(0) }
         btn("COR DIR") { pendingCapture.set(1) }
@@ -410,10 +416,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         blobL = trackerL.process(rgba)
         blobR = trackerR.process(rgba)
-        if (handTrackingEnabled) {
-            val hands = handTracker?.process(rgba) ?: Pair(null, null)
-            handBlobL = hands.first
-            handBlobR = hands.second
+        if (handTrackingEnabled && handTracker != null) {
+            try {
+                val hands = handTracker!!.process(rgba)
+                handBlobL = hands.first
+                handBlobR = hands.second
+            } catch (e: Throwable) {
+                handTrackingEnabled = false
+                handBlobL = null
+                handBlobR = null
+                toast("Hand tracking falhou e foi desativado. O rastreio por cor continua ativo.")
+            }
         } else {
             handBlobL = null
             handBlobR = null
