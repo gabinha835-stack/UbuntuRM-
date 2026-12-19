@@ -107,14 +107,11 @@ class DockRenderer(private val gl: GlDraw) {
         hasRay = true
 
         // clique vindo dos controles (botões)
-        val ctrlClick = if (src != null) {
-            val mask = if (src === right) (JoyConButtons.ZR or JoyConButtons.R or JoyConButtons.A)
-            else (JoyConButtons.ZL or JoyConButtons.L)
-            src.buttons.pressed(mask)
-        } else {
+        // ZR ou ZL selecionam o item sob o ponteiro, mesmo quando
+        // o outro Joy-Con está fornecendo a orientação do apontador.
+        val ctrlClick =
             right.buttons.pressed(JoyConButtons.ZR or JoyConButtons.R or JoyConButtons.A) ||
-                left.buttons.pressed(JoyConButtons.ZL or JoyConButtons.L)
-        }
+            left.buttons.pressed(JoyConButtons.ZL or JoyConButtons.L)
 
         if (!dock.visible) {
             // dock fechado: só a linha; apertar o botão abre o menu de modelos
