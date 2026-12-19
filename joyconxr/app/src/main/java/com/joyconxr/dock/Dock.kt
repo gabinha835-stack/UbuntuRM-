@@ -69,6 +69,15 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
         ui.post { pointer(target, x, y, action) }
     }
 
+    /** Abre o app com este id e mostra o dock (chamado pelo renderer ao apertar o botão do ponteiro). */
+    fun postOpenApp(id: String) {
+        ui.post {
+            val i = apps.indexOfFirst { it.id == id }
+            if (i >= 0) open(i)
+            visible = true
+        }
+    }
+
     fun postScroll(dy: Float) {
         ui.post { apps.getOrNull(active)?.onScroll(dy) }
     }

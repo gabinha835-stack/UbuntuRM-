@@ -1,6 +1,7 @@
 package com.joyconxr.tracking
 
 import android.content.SharedPreferences
+import com.joyconxr.sensors.AxisCalibration
 import com.joyconxr.vision.HsvRange
 
 enum class CalStep(val title: String) {
@@ -28,7 +29,7 @@ class CalibrationManager(private val prefs: SharedPreferences) {
 
     var leftRange: HsvRange = DEFAULT_LEFT
     var rightRange: HsvRange = DEFAULT_RIGHT
-    var markerDiameterM: Float = 0.06f
+    var markerDiameterM: Float = 0.10f
 
     var imuAvailable = false
     var leftConnected = false
@@ -43,6 +44,10 @@ class CalibrationManager(private val prefs: SharedPreferences) {
     /** Cor (ARGB) para pintar o controle virtual; 0 = usar a cor padrão do lado. */
     val bodyArgb = intArrayOf(0, 0)
     var gyroDone = false
+
+    /** Eixos medidos por lado (0 = esq, 1 = dir); null = ainda não calibrado. */
+    val axisCal = arrayOfNulls<AxisCalibration>(2)
+    val axesDone: Boolean get() = axisCal[0] != null && axisCal[1] != null
     var originSet = false
     var rotationOk = false
     var visualOk = false
@@ -53,7 +58,7 @@ class CalibrationManager(private val prefs: SharedPreferences) {
         CalStep.CONNECT -> !imuAvailable || (leftConnected && rightConnected)
         CalStep.COLORS -> colorCaptured[0] && colorCaptured[1]
         CalStep.CAMERA -> true
-        CalStep.SENSORS -> !imuAvailable || gyroDone
+        CalStep.SENSORS -> !imuAvailable || (gyroDone && axesDone)
         CalStep.ORIGIN -> originSet
         CalStep.TEST_3DOF -> !imuAvailable || rotationOk
         CalStep.TEST_6DOF -> visualOk
@@ -86,13 +91,16 @@ class CalibrationManager(private val prefs: SharedPreferences) {
         CalStep.CAMERA ->
             "Campo de visão lido do sensor. Meça o diâmetro do marcador e ajuste com MARC -/+ (atual %.0f mm). Joy-Con sem esfera dá Z impreciso.".format(markerDiameterM * 1000f)
         CalStep.SENSORS ->
-            if (!imuAvailable) "Sem IMU: nada a calibrar." else "Deixe os Joy-Cons PARADOS numa mesa e toque em GYRO (1,5 s)."
+            if (!imuAvailable) "Sem IMU: nada a calibrar."
+            else "1) Controles PARADOS na mesa: toque GYRO (1,5 s) " + (if (gyroDone) "[ok]" else "[falta]") +
+                ". 2) EIXOS em duas poses: plano com botões para cima, depois ponta dos gatilhos levantada " +
+                (if (axesDone) "[ok]" else "[falta]")
         CalStep.ORIGIN ->
             "Olhe para a frente com os Joy-Cons apontados para a frente e toque em CENTRO."
         CalStep.TEST_3DOF ->
             if (!imuAvailable) "Sem IMU: teste pulado." else "Gire os dois Joy-Cons mais de 45° (vire o pulso) para validar a orientação."
         CalStep.TEST_6DOF ->
-            "Mostre os dois controles à câmera. Precisa ver posição VISUAL nos dois (modo 6DoF ou HÍBRIDO)."
+            "Mostre os dois controles à câmera. Precisa ver posição VISUAL nos dois (modo AUTO, 6DoF ou HÍBRIDO)."
         CalStep.CONFIRM ->
             "Confira os controles virtuais seguindo seus movimentos. Toque em ▶ para concluir."
     }
@@ -102,6 +110,11 @@ class CalibrationManager(private val prefs: SharedPreferences) {
         colorCaptured[index] = true
         presetIdx[index] = preset
         bodyArgb[index] = argb
+        save()
+    }
+
+    fun setAxis(index: Int, cal: AxisCalibration) {
+        axisCal[index] = cal
         save()
     }
 
@@ -121,6 +134,8 @@ class CalibrationManager(private val prefs: SharedPreferences) {
             .putInt("bodyL", bodyArgb[0])
             .putInt("bodyR", bodyArgb[1])
             .putFloat("markerM", markerDiameterM)
+            .putString("axisL", axisCal[0]?.encode())
+            .putString("axisR", axisCal[1]?.encode())
             .apply()
     }
 
@@ -133,7 +148,9 @@ class CalibrationManager(private val prefs: SharedPreferences) {
         presetIdx[1] = prefs.getInt("presetR", -1)
         bodyArgb[0] = prefs.getInt("bodyL", 0)
         bodyArgb[1] = prefs.getInt("bodyR", 0)
-        markerDiameterM = prefs.getFloat("markerM", 0.06f)
+        markerDiameterM = prefs.getFloat("markerM", 0.10f)
+        axisCal[0] = AxisCalibration.decode(prefs.getString("axisL", null))
+        axisCal[1] = AxisCalibration.decode(prefs.getString("axisR", null))
     }
 
     private fun encode(r: HsvRange) = "${r.hMin},${r.hMax},${r.sMin},${r.sMax},${r.vMin},${r.vMax}"

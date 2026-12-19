@@ -93,6 +93,27 @@ class GlDraw {
         GLES20.glDisableVertexAttribArray(aNormal)
     }
 
+    /** Malha indexada ([GlbModel]); [model] já no referencial do controle, sem escala. */
+    fun mesh(vp: FloatArray, model: FloatArray, m: GlbModel, r: Float, g: Float, b: Float, a: Float = 1f) {
+        Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
+        GLES20.glUseProgram(program)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0)
+        GLES20.glUniform4f(uColor, r, g, b, a)
+        GLES20.glUniform1f(uLit, 1f)
+
+        m.vertices.position(0)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 24, m.vertices)
+        m.vertices.position(3)
+        GLES20.glEnableVertexAttribArray(aNormal)
+        GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, 24, m.vertices)
+        m.indices.position(0)
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, m.indexCount, GLES20.GL_UNSIGNED_SHORT, m.indices)
+        GLES20.glDisableVertexAttribArray(aPos)
+        GLES20.glDisableVertexAttribArray(aNormal)
+    }
+
     /** [pts]: pares de pontos xyz (cada linha = 6 floats), [count] = nº de floats usados. */
     fun lines(vp: FloatArray, model: FloatArray, pts: FloatArray, count: Int,
               r: Float, g: Float, b: Float, a: Float = 1f, width: Float = 2f) {

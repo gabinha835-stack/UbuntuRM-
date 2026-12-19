@@ -52,7 +52,7 @@ object JoyConProtocol {
     const val REPORT_SUBCOMMAND_REPLY = 0x21
 
     private const val ACCEL_G_PER_LSB = 0.000244f          // 16000/65535 mg
-    private const val GYRO_DPS_PER_LSB = 0.06103f          // 4000/65535 dps
+    private const val GYRO_DPS_PER_LSB = 0.070f            // ±2000 dps, 70 mdps/LSB (LSM6DS3)
     private const val DEG_TO_RAD = (Math.PI / 180.0).toFloat()
 
     /** Bytes de rumble "neutro" exigidos no output report. */

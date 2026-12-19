@@ -8,6 +8,7 @@ import com.joyconxr.sensors.JoyConState
 import com.joyconxr.vision.TrackedBlob
 
 enum class TrackingMode(val label: String) {
+    AUTO("AUTO"),
     DOF3("3DoF"),
     DOF6("6DoF"),
     COLOR("COLOR"),
@@ -38,6 +39,8 @@ data class HandPose(
 /**
  * Decide, por modo, de onde vêm orientação e posição de cada mão:
  *
+ *  AUTO   : o que estiver disponível: orientação do IMU (se houver) + posição pela cor assim que
+ *           o marcador aparecer; some da câmera => segura 0,6 s e volta para a posição padrão.
  *  DOF3   : orientação do IMU; posição fixa (relativa à cabeça ou ao mundo). Sem câmera.
  *  DOF6   : orientação do IMU + posição visual. Sem visão => posição padrão marcada inválida.
  *  COLOR  : só posição visual; orientação inválida (identidade).
@@ -48,7 +51,7 @@ data class HandPose(
  */
 class MotionTrackingEngine(camera: CameraModel) {
 
-    var mode: TrackingMode = TrackingMode.DOF3
+    var mode: TrackingMode = TrackingMode.AUTO
     var fixedAnchor: Anchor = Anchor.HEAD
 
     var camera: CameraModel = camera
@@ -67,7 +70,11 @@ class MotionTrackingEngine(camera: CameraModel) {
         blobL: TrackedBlob?,
         blobR: TrackedBlob?
     ): Pair<HandPose, HandPose> {
-        val hold = if (mode == TrackingMode.HYBRID) 1000L else 300L
+        val hold = when (mode) {
+            TrackingMode.HYBRID -> 1000L
+            TrackingMode.AUTO -> 600L
+            else -> 300L
+        }
         fusionL.holdMs = hold
         fusionR.holdMs = hold
         val useVision = mode != TrackingMode.DOF3

@@ -9,6 +9,12 @@ data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
     operator fun minus(o: Vec3) = Vec3(x - o.x, y - o.y, z - o.z)
     operator fun times(s: Float) = Vec3(x * s, y * s, z * s)
     fun length() = sqrt(x * x + y * y + z * z)
+    infix fun dot(o: Vec3) = x * o.x + y * o.y + z * o.z
+    infix fun cross(o: Vec3) = Vec3(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x)
+    fun normalized(): Vec3 {
+        val l = length()
+        return if (l < 1e-9f) Vec3() else Vec3(x / l, y / l, z / l)
+    }
 }
 
 /** Ângulos em graus. */
@@ -63,5 +69,26 @@ data class Quaternion(
 
     companion object {
         val IDENTITY = Quaternion(1f, 0f, 0f, 0f)
+
+        /** Rotações em radianos, ordem ZYX (yaw em Z, pitch em Y, roll em X). */
+        fun fromEuler(roll: Float, pitch: Float, yaw: Float): Quaternion {
+            val cr = kotlin.math.cos(roll / 2f); val sr = kotlin.math.sin(roll / 2f)
+            val cp = kotlin.math.cos(pitch / 2f); val sp = kotlin.math.sin(pitch / 2f)
+            val cy = kotlin.math.cos(yaw / 2f); val sy = kotlin.math.sin(yaw / 2f)
+            return Quaternion(
+                cr * cp * cy + sr * sp * sy,
+                sr * cp * cy - cr * sp * sy,
+                cr * sp * cy + sr * cp * sy,
+                cr * cp * sy - sr * sp * cy
+            ).normalized()
+        }
+
+        /** Orientação (yaw = 0) a partir da gravidade medida no referencial do corpo (Z para cima). */
+        fun fromAccel(a: Vec3): Quaternion {
+            if (a.length() < 1e-6f) return IDENTITY
+            val roll = atan2(a.y, a.z)
+            val pitch = atan2(-a.x, sqrt(a.y * a.y + a.z * a.z))
+            return fromEuler(roll, pitch, 0f)
+        }
     }
 }

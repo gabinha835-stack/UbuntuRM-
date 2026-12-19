@@ -44,13 +44,19 @@ import com.joyconxr.bluetooth.HidrawTransport
 import com.joyconxr.bluetooth.JoyConSide
 import com.joyconxr.bluetooth.UdpBridgeHub
 import com.joyconxr.core.Quaternion
+import com.joyconxr.core.Vec3
 import com.joyconxr.dock.Dock
 import com.joyconxr.dock.apps.BrowserApp
 import com.joyconxr.dock.apps.ClockApp
 import com.joyconxr.dock.apps.ColorsApp
+import com.joyconxr.dock.apps.ModelsApp
 import com.joyconxr.dock.apps.PaintApp
 import com.joyconxr.dock.apps.PongApp
+import com.joyconxr.bluetooth.JoyConTransport
+import com.joyconxr.render.ControllerModels
+import com.joyconxr.render.GlbModel
 import com.joyconxr.render.VRRenderer
+import com.joyconxr.sensors.AxisCalibration
 import com.joyconxr.sensors.JoyConSensorManager
 import com.joyconxr.tracking.Anchor
 import com.joyconxr.tracking.CalStep
@@ -107,7 +113,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var handBlobR: TrackedBlob? = null
     @Volatile private var handTrackingEnabled = false
 
-    private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.06f))
+    private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.10f))
     @Volatile private var camModel: CameraModel? = null
     @Volatile private var blobL: TrackedBlob? = null
     @Volatile private var blobR: TrackedBlob? = null
@@ -136,6 +142,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // testes da calibração
     private var testStep: CalStep? = null
+
+    // modelo do controle digital (índice em ControllerModels.entries) por lado
+    private val modelIdx = intArrayOf(0, 0)
+    private val modelCache = HashMap<String, GlbModel>()
+
+    // calibração de eixos em duas poses
+    private var axisPhase = 0
+    private var axisFlat: Array<Vec3>? = null
     private var baseL: Quaternion? = null
     private var baseR: Quaternion? = null
 
@@ -184,11 +198,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val dk = Dock(
             listOf(
+                ModelsApp(
+                    ControllerModels.entries.map { it.name },
+                    { side -> modelIdx[side] },
+                    { side, idx -> applyModel(side, idx) }
+                ),
+                ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
                 BrowserApp(this, rootLayout),
                 PaintApp(),
                 ClockApp(),
-                PongApp(),
-                ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) })
+                PongApp()
             ),
             ui
         )
@@ -196,6 +215,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.dock = dk
         dk.start()
         applyStoredColors()
+        applyStoredModels()
 
         renderer.poseProvider = {
             camModel?.let { if (it != engine.camera) engine.camera = it }
@@ -285,6 +305,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         btn("PRESET DIR") { showPresetDialog(1) }
         btn("DOCK") { dock?.toggle() }
         btn("GYRO") { startGyroCalibration() }
+        btn("EIXOS") { onAxisButton() }
         btn("CENTRO") { recenter() }
         btn("MARC -") { calib.adjustMarker(-5) }
         btn("MARC +") { calib.adjustMarker(5) }
@@ -336,8 +357,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             Source.UDP -> {
                 val h = UdpBridgeHub()
                 hub = h
-                sensorL = JoyConSensorManager(h.left).also { it.start() }
-                sensorR = JoyConSensorManager(h.right).also { it.start() }
+                sensorL = JoyConSensorManager(h.left).also { attachAxes(it, 0); it.start() }
+                sensorR = JoyConSensorManager(h.right).also { attachAxes(it, 1); it.start() }
             }
             Source.ROOT -> {
                 val chosen = source
@@ -349,7 +370,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                             toast("Nenhum Joy-Con em /dev/hidraw (precisa de root e de kernel com HIDRAW).")
                         }
                         for (t in found) {
-                            val m = JoyConSensorManager(t).also { it.start() }
+                            val m = JoyConSensorManager(t).also {
+                                attachAxes(it, if (t.side == JoyConSide.LEFT) 0 else 1)
+                                it.start()
+                            }
                             if (t.side == JoyConSide.LEFT) sensorL = m else sensorR = m
                         }
                     }
@@ -364,15 +388,88 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         hub?.stop(); hub = null
     }
 
+    private fun attachAxes(m: JoyConSensorManager, side: Int) {
+        calib.axisCal[side]?.let { m.axes = it }
+    }
+
     private fun startGyroCalibration() {
         val l = sensorL; val r = sensorR
         if (l == null || r == null || !l.state.connected || !r.state.connected) {
             toast("Conecte os dois Joy-Cons antes de calibrar o giroscópio.")
             return
         }
-        l.beginGyroCalibration(); r.beginGyroCalibration()
-        toast("Mantenha os controles parados por 2 s…")
-        ui.postDelayed({ calib.gyroDone = true }, 2000)
+        calib.gyroDone = false
+        toast("Mantenha os controles PARADOS por 2 s…")
+        var pending = 2
+        var allOk = true
+        val done: (Boolean) -> Unit = { good ->
+            runOnUiThread {
+                if (!good) allOk = false
+                pending--
+                if (pending == 0) {
+                    if (allOk) { calib.gyroDone = true; toast("Giroscópio calibrado.") }
+                    else toast("Algum controle se mexeu. Repita com eles parados.")
+                }
+            }
+        }
+        l.beginGyroCalibration(done)
+        r.beginGyroCalibration(done)
+    }
+
+    /**
+     * Calibração dos eixos em duas poses (a mesma para os dois Joy-Cons ao mesmo tempo):
+     * 1) parados, planos, botões para cima; 2) parados, ponta dos gatilhos levantada.
+     */
+    private fun onAxisButton() {
+        val ms = arrayOf(sensorL, sensorR)
+        if (ms.any { it == null || !it.state.connected }) {
+            toast("Conecte os dois Joy-Cons antes de calibrar os eixos.")
+            return
+        }
+        if (axisPhase == 0) {
+            toast("Pose 1: controles PARADOS, planos na mesa, botões para cima…")
+            captureBoth(ms) { flat ->
+                axisFlat = flat
+                axisPhase = 1
+                toast("Pose 1 ok. Agora levante a PONTA DOS GATILHOS (L/ZL e R/ZR) uns 45° e toque EIXOS de novo.")
+            }
+        } else {
+            val flat = axisFlat
+            if (flat == null) { axisPhase = 0; return }
+            toast("Pose 2: ponta dos gatilhos para cima, PARADOS…")
+            captureBoth(ms) { nose ->
+                var ok = true
+                for (i in 0..1) {
+                    val cal = AxisCalibration.fromAccel(flat[i], nose[i])
+                    if (cal == null) ok = false
+                    else { calib.setAxis(i, cal); ms[i]!!.axes = cal }
+                }
+                if (ok) {
+                    axisPhase = 0; axisFlat = null
+                    toast("Eixos calibrados. Aponte para a frente e toque CENTRO.")
+                } else {
+                    toast("Inclinação pequena demais. Levante mais a ponta e toque EIXOS de novo.")
+                }
+            }
+        }
+    }
+
+    private fun captureBoth(ms: Array<JoyConSensorManager?>, done: (Array<Vec3>) -> Unit) {
+        val results = arrayOfNulls<Vec3>(2)
+        var pending = 2
+        var failed = false
+        for (i in 0..1) {
+            ms[i]!!.captureAccel { v ->
+                runOnUiThread {
+                    if (v == null) failed = true else results[i] = v
+                    pending--
+                    if (pending == 0) {
+                        if (failed) toast("Algum controle se mexeu durante a captura. Toque EIXOS e repita.")
+                        else done(arrayOf(results[0]!!, results[1]!!))
+                    }
+                }
+            }
+        }
     }
 
     private fun recenter() {
@@ -483,6 +580,38 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         toast("Cor ${if (side == 0) "ESQ" else "DIR"} salva (H=${hsv.h} S=${hsv.s} V=${hsv.v}).")
     }
 
+    fun applyModel(side: Int, index: Int) {
+        val sides = if (side == 2) intArrayOf(0, 1) else intArrayOf(side)
+        for (sd in sides) modelIdx[sd] = index
+        prefs.edit().putInt("modelL", modelIdx[0]).putInt("modelR", modelIdx[1]).apply()
+        for (sd in sides) loadModelInto(sd, index)
+    }
+
+    private fun applyStoredModels() {
+        modelIdx[0] = prefs.getInt("modelL", 0)
+        modelIdx[1] = prefs.getInt("modelR", 0)
+        for (sd in 0..1) loadModelInto(sd, modelIdx[sd])
+    }
+
+    private fun loadModelInto(side: Int, index: Int) {
+        val path = ControllerModels.entries.getOrNull(index)?.assetPath
+        if (path == null) { controllerFor(side).model = null; return }
+        Thread {
+            try {
+                val key = "$path|${side == 0}"
+                val cached = synchronized(modelCache) { modelCache[key] }
+                val m = cached ?: assets.open(path).use { GlbModel.load(it, mirrorX = side == 0) }.also {
+                    synchronized(modelCache) { modelCache[key] = it }
+                }
+                controllerFor(side).model = m
+            } catch (e: Exception) {
+                modelIdx[side] = 0
+                controllerFor(side).model = null
+                toast("Não consegui carregar o modelo: ${e.message}")
+            }
+        }.start()
+    }
+
     private fun applyStoredColors() {
         for (side in 0..1) {
             val idx = calib.presetIdx[side]
@@ -567,12 +696,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             sb.append(handLine("ESQ", poses.first, sensorL))
             sb.append(handLine("DIR", poses.second, sensorR))
         }
+        sb.append("\nLinha de apontar: aperte ZR/R/A (dir) ou ZL/L (esq) para abrir o menu de modelos.\n")
         hud.text = sb.toString()
     }
 
     private fun handLine(name: String, p: HandPose, s: JoyConSensorManager?): String {
         val st = s?.state
-        val conn = if (st?.connected == true) "IMU ok (bat ${st.battery}/4)" else "sem IMU"
+        val conn = if (st?.connected == true) {
+            "IMU ok (bat ${st.battery}/4, " +
+                (if (st.axesCalibrated) "eixos ok" else "EIXOS NÃO CALIBRADOS") + ", " +
+                (if (st.gyroBiasKnown) "gyro ok" else "gyro NÃO CALIBRADO") + ")"
+        } else "sem IMU"
         val rot = if (p.orientationValid) {
             val e = p.orientation.toEuler()
             "rot P%.0f Y%.0f R%.0f".format(e.pitch, e.yaw, e.roll)

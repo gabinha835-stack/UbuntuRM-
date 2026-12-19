@@ -73,7 +73,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         val head = headRotation
         val d = dock
         if (d != null && poses != null) {
-            dockR.update(d, poses.first, poses.second, head, modelL, modelR, tapDown)
+            dockR.update(d, poses.first, poses.second, head, modelL, modelR, left.muzzleZ, right.muzzleZ, tapDown)
         }
         Matrix.transposeM(headInv, 0, head, 0)
 

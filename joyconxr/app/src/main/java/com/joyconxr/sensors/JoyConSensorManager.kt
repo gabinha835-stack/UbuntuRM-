@@ -7,35 +7,72 @@ import com.joyconxr.bluetooth.JoyConTransport
 import com.joyconxr.core.MadgwickFilter
 import com.joyconxr.core.Quaternion
 import com.joyconxr.core.Vec3
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class JoyConState(
     val side: JoyConSide,
     val connected: Boolean,
+    /** Orientação do corpo (X direita, Y frente, Z cima), yaw zerado em "centro". */
     val orientation: Quaternion,
     val buttons: JoyConButtons,
     val stick: Pair<Float, Float>,
     val battery: Int,
     /** Aceleração linear aproximada (g, gravidade removida pela orientação). */
     val linearAccelG: Vec3,
-    val lastReportNanos: Long
+    val lastReportNanos: Long,
+    val axesCalibrated: Boolean = false,
+    val gyroBiasKnown: Boolean = false
 )
 
 /**
- * Liga um [JoyConTransport] ao parser e ao filtro de orientação de UM Joy-Con.
- * Use duas instâncias (esquerdo e direito).
+ * Liga um [JoyConTransport] ao parser e ao filtro de orientação de UM Joy-Con (use duas instâncias).
  *
- * Intervalo entre amostras: o Joy-Con envia 3 amostras por report a ~200 Hz
- * (5 ms por amostra) no modo 0x30.
+ * Melhorias de estabilidade:
+ *  - escala do giroscópio de 70 mdps/LSB;
+ *  - tempo entre amostras corrigido quando pacotes são perdidos (Bluetooth);
+ *  - bias do giroscópio: calibração com verificação de que o controle estava parado
+ *    + ajuste lento automático sempre que o controle fica parado;
+ *  - orientação inicial vinda da gravidade (sem esperar o filtro convergir);
+ *  - aceleração forte (movimento brusco) não corrige a orientação;
+ *  - eixos medidos pelo usuário ([AxisCalibration]) em vez de suposições.
  */
 class JoyConSensorManager(private val transport: JoyConTransport) {
 
-    private val filter = MadgwickFilter(beta = 0.05f)
-    private var gyroBias = Vec3()
-    private var biasSamples = 0
-    private var biasSum = Vec3()
-    private var calibratingBias = false
+    private val filter = MadgwickFilter(beta = 0.04f)
+
+    @Volatile var axes: AxisCalibration = AxisCalibration.IDENTITY
+        set(value) { field = value; axesCalibrated = value !== AxisCalibration.IDENTITY; needsSeed = true }
+    @Volatile private var axesCalibrated = false
+
+    // bias do giroscópio no referencial BRUTO do sensor
+    @Volatile private var gyroBias = Vec3()
+    @Volatile private var biasKnown = false
+
+    private var needsSeed = true
     private var packet = 0
     private var yawOffset = Quaternion.IDENTITY
+    private var lastReportNs = 0L
+
+    // calibração de bias
+    private var biasRemaining = 0
+    private val biasSum = DoubleArray(3)
+    private val biasSumSq = DoubleArray(3)
+    private var biasN = 0
+    private var biasCb: ((Boolean) -> Unit)? = null
+
+    // captura de aceleração média (calibração de eixos)
+    private var capRemaining = 0
+    private val capSum = DoubleArray(3)
+    private var capN = 0
+    private var capMoved = false
+    private var capCb: ((Vec3?) -> Unit)? = null
+
+    // ajuste automático do bias quando parado
+    private var stillN = 0
+    private var stillSum = Vec3()
 
     @Volatile
     var state: JoyConState = JoyConState(
@@ -60,41 +97,57 @@ class JoyConSensorManager(private val transport: JoyConTransport) {
         transport.write(JoyConProtocol.enableImuCommand(packet++))
     }
 
-    /** Mantenha o controle parado ~1,5 s. Estima o bias do giroscópio. */
-    fun beginGyroCalibration() {
-        biasSum = Vec3(); biasSamples = 0; calibratingBias = true
+    /**
+     * Mantenha o controle PARADO por ~1,5 s. Estima o bias do giroscópio e avisa em [onDone]
+     * se o controle estava de fato parado (false = mexeu, repita).
+     */
+    fun beginGyroCalibration(onDone: (Boolean) -> Unit) {
+        synchronized(this) {
+            biasSum.fill(0.0); biasSumSq.fill(0.0); biasN = 0
+            biasCb = onDone
+            biasRemaining = BIAS_SAMPLES
+        }
+    }
+
+    /**
+     * Mede a aceleração média por ~0,75 s (para achar os eixos). Entrega null se o controle mexeu.
+     * Chamado na thread do transporte: quem recebe deve mudar para a thread de UI se precisar.
+     */
+    fun captureAccel(onDone: (Vec3?) -> Unit) {
+        synchronized(this) {
+            capSum.fill(0.0); capN = 0; capMoved = false
+            capCb = onDone
+            capRemaining = CAPTURE_SAMPLES
+        }
     }
 
     /** Define a orientação atual como "frente" (zera o yaw). */
     fun recenterYaw() {
         val yaw = filter.q.toEuler().yaw * (Math.PI / 180.0).toFloat()
         val h = yaw / 2f
-        yawOffset = Quaternion(kotlin.math.cos(h), 0f, 0f, -kotlin.math.sin(h))
+        yawOffset = Quaternion(cos(h), 0f, 0f, -sin(h))
     }
 
     private fun onReport(data: ByteArray) {
         val report = JoyConProtocol.parseStandardReport(data) ?: return
-        val dt = 0.005f
+        val nowNs = System.nanoTime()
+        val n = report.imu.size.coerceAtLeast(1)
 
-        for (s in report.imu) {
-            if (calibratingBias) {
-                biasSum += s.gyroRadS; biasSamples++
-                if (biasSamples >= 300) {
-                    gyroBias = biasSum * (1f / biasSamples)
-                    calibratingBias = false
-                }
-                continue
-            }
-            val g = s.gyroRadS - gyroBias
-            filter.update(g.x, g.y, g.z, s.accelG.x, s.accelG.y, s.accelG.z, dt)
+        // 5 ms por amostra; se pacotes se perderam, distribui o tempo real entre as amostras
+        var dt = NOMINAL_DT
+        if (lastReportNs != 0L) {
+            val gap = (nowNs - lastReportNs) / 1e9f
+            if (gap > NOMINAL_DT * n * 1.5f && gap < 0.2f) dt = (gap / n).coerceIn(NOMINAL_DT, 0.02f)
         }
+        lastReportNs = nowNs
+
+        for (s in report.imu) processSample(s.accelG, s.gyroRadS, dt)
 
         val q = (yawOffset * filter.q).normalized()
         val last = report.imu.lastOrNull()
         val linear = last?.let {
-            // gravidade no referencial do sensor = conj(q) rotaciona (0,0,1)
             val gravity = filter.q.conjugate().rotate(Vec3(0f, 0f, 1f))
-            it.accelG - gravity
+            axes.toBody(it.accelG) - gravity
         } ?: Vec3()
 
         state = JoyConState(
@@ -105,8 +158,87 @@ class JoyConSensorManager(private val transport: JoyConTransport) {
             stick = if (transport.side == JoyConSide.LEFT) report.leftStick else report.rightStick,
             battery = report.battery,
             linearAccelG = linear,
-            lastReportNanos = System.nanoTime()
+            lastReportNanos = nowNs,
+            axesCalibrated = axesCalibrated,
+            gyroBiasKnown = biasKnown
         )
         onUpdate?.invoke(state)
+    }
+
+    private fun processSample(rawA: Vec3, rawG: Vec3, dt: Float) {
+        synchronized(this) {
+            // --- calibração do bias do giroscópio
+            if (biasRemaining > 0) {
+                biasSum[0] += rawG.x; biasSum[1] += rawG.y; biasSum[2] += rawG.z
+                biasSumSq[0] += rawG.x * rawG.x.toDouble(); biasSumSq[1] += rawG.y * rawG.y.toDouble(); biasSumSq[2] += rawG.z * rawG.z.toDouble()
+                biasN++
+                if (--biasRemaining == 0) finishBias()
+                return
+            }
+            // --- captura de aceleração (eixos)
+            if (capRemaining > 0) {
+                if ((rawG - gyroBias).length() > MOVE_THRESHOLD) capMoved = true
+                capSum[0] += rawA.x; capSum[1] += rawA.y; capSum[2] += rawA.z
+                capN++
+                if (--capRemaining == 0) {
+                    val cb = capCb; capCb = null
+                    val result = if (capMoved || capN == 0) null
+                    else Vec3((capSum[0] / capN).toFloat(), (capSum[1] / capN).toFloat(), (capSum[2] / capN).toFloat())
+                    cb?.invoke(result)
+                }
+            }
+        }
+
+        val g = axes.toBody(rawG - gyroBias)
+        var a = axes.toBody(rawA)
+
+        if (needsSeed) {
+            filter.reset(Quaternion.fromAccel(a))
+            needsSeed = false
+        }
+        // aceleração muito diferente de 1 g = movimento brusco: não deixa a gravidade "corrigir" o filtro
+        if (abs(a.length() - 1f) > 0.35f) a = Vec3()
+        filter.update(g.x, g.y, g.z, a.x, a.y, a.z, dt)
+
+        // --- ajuste lento do bias quando o controle está parado
+        val still = (rawG - gyroBias).length() < STILL_GYRO && abs(rawA.length() - 1f) < 0.05f
+        if (still && biasKnown) {
+            stillSum += rawG; stillN++
+            if (stillN >= 100) {
+                val mean = stillSum * (1f / stillN)
+                gyroBias = gyroBias * 0.9f + mean * 0.1f
+                stillN = 0; stillSum = Vec3()
+            }
+        } else {
+            stillN = 0; stillSum = Vec3()
+        }
+    }
+
+    private fun finishBias() {
+        val cb = biasCb; biasCb = null
+        if (biasN == 0) { cb?.invoke(false); return }
+        val mean = Vec3((biasSum[0] / biasN).toFloat(), (biasSum[1] / biasN).toFloat(), (biasSum[2] / biasN).toFloat())
+        var maxStd = 0.0
+        for (i in 0..2) {
+            val m = biasSum[i] / biasN
+            val v = (biasSumSq[i] / biasN - m * m).coerceAtLeast(0.0)
+            maxStd = maxOf(maxStd, sqrt(v))
+        }
+        val ok = maxStd < MAX_BIAS_STD && mean.length() < 0.5f
+        if (ok) {
+            gyroBias = mean
+            biasKnown = true
+            needsSeed = true
+        }
+        cb?.invoke(ok)
+    }
+
+    companion object {
+        private const val NOMINAL_DT = 0.005f
+        private const val BIAS_SAMPLES = 300          // ~1,5 s
+        private const val CAPTURE_SAMPLES = 150       // ~0,75 s
+        private const val MAX_BIAS_STD = 0.03          // rad/s ≈ 1,7 °/s
+        private const val MOVE_THRESHOLD = 0.2f        // rad/s
+        private const val STILL_GYRO = 0.04f           // rad/s
     }
 }
