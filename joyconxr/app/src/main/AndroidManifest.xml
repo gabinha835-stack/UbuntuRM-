@@ -14,6 +14,7 @@
     <application
         android:allowBackup="false"
         android:label="Daynew"
+        android:icon="@drawable/ic_daynew"
         android:theme="@style/Theme.AppCompat.NoActionBar">
         <activity
             android:name=".MainActivity"
