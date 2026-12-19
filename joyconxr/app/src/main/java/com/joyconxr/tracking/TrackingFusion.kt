@@ -60,7 +60,7 @@ class TrackingFusion(
         if (blob != null && blob.radiusPx > 0f) {
             val f = camera.focalPx
             // Pinhole: Z = f * R_real / r_px ; diâmetro real / 2 = R_real
-            val z = f * (camera.markerDiameterM / 2f) / blob.radiusPx
+            val z = f * (blob.physicalDiameterM / 2f) / blob.radiusPx
             val px = blob.xNorm * camera.imageWidthPx - camera.imageWidthPx / 2f
             val py = blob.yNorm * camera.imageHeightPx - camera.imageHeightPx / 2f
             val measured = Vec3(px * z / f, py * z / f, z)
