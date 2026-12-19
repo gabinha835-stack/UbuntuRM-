@@ -42,7 +42,9 @@ data class TrackedBlob(
     /** 0..1: circularidade × preenchimento. Baixo = provavelmente não é o marcador. */
     val confidence: Float,
     /** Diâmetro físico estimado da referência rastreada, em metros. */
-    val physicalDiameterM: Float? = null
+    val physicalDiameterM: Float? = null,
+    /** Marcador ArUco: matriz 3x3 linha-principal marcador -> câmera. Null para cor e mão. */
+    val rotation: FloatArray? = null
 )
 
 /**

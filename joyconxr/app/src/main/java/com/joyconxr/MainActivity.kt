@@ -72,6 +72,7 @@ import com.joyconxr.tracking.PositionQuality
 import com.joyconxr.tracking.TrackingMode
 import com.joyconxr.input.GamepadInput
 import com.joyconxr.shizuku.ShizukuHelper
+import com.joyconxr.vision.ArucoTrackingEngine
 import com.joyconxr.vision.CameraFrameSource
 import com.joyconxr.vision.ColorSampler
 import com.joyconxr.vision.ColorTrackingEngine
@@ -114,6 +115,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var trackerR: ColorTrackingEngine
     private var cameraSource: CameraFrameSource? = null
     private var openCvOk = false
+    private var aruco: ArucoTrackingEngine? = null
+    @Volatile private var arucoEnabled = true
+    @Volatile private var arucoBlobL: TrackedBlob? = null
+    @Volatile private var arucoBlobR: TrackedBlob? = null
+    private val markerQ = arrayOfNulls<com.joyconxr.core.Quaternion>(2)
     private var handTracker: HandTrackingEngine? = null
     @Volatile private var handBlobL: TrackedBlob? = null
     @Volatile private var handBlobR: TrackedBlob? = null
@@ -197,6 +203,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             trackerL = ColorTrackingEngine(calib.leftRange)
             trackerR = ColorTrackingEngine(calib.rightRange)
         }
+        aruco = try { ArucoTrackingEngine() } catch (e: Throwable) { toast("ArUco indisponível: ${e.javaClass.simpleName}"); null }
         handTracker = try {
             HandTrackingEngine(this)
         } catch (e: Throwable) {
@@ -236,9 +243,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         renderer.poseProvider = {
             camModel?.let { if (it != engine.camera) engine.camera = it }
-            val poses = engine.update(
-                SystemClock.uptimeMillis(), sensorL?.state, sensorR?.state, blobL ?: handBlobL, blobR ?: handBlobR
+            val aL = arucoBlobL; val aR = arucoBlobR
+            val raw = engine.update(
+                SystemClock.uptimeMillis(), sensorL?.state, sensorR?.state,
+                aL ?: blobL ?: handBlobL, aR ?: blobR ?: handBlobR
             )
+            val poses = Pair(withMarkerRotation(raw.first, aL, 0), withMarkerRotation(raw.second, aR, 1))
             val merged = if (gamepad.connected) Pair(
                 poses.first.copy(
                     buttons = JoyConButtons(poses.first.buttons.raw or gamepad.buttonsLeft().raw),
@@ -349,6 +359,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             startHeadSensors()
             toast("Cabeça: $headMode")
         }
+        btn("ARUCO: ON") { b ->
+            arucoEnabled = !arucoEnabled && aruco != null
+            if (!arucoEnabled) { arucoBlobL = null; arucoBlobR = null }
+            b.text = if (arucoEnabled) "ARUCO: ON" else "ARUCO: OFF"
+        }
+        btn("MARCADORES") { showMarkers() }
         btn("SHIZUKU") { onShizukuButton() }
         btn("GYRO") { startGyroCalibration() }
         btn("EIXOS") { onAxisButton() }
@@ -432,6 +448,60 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorL?.stop(); sensorR?.stop()
         sensorL = null; sensorR = null
         hub?.stop(); hub = null
+    }
+
+    /** Sem IMU, o marcador ArUco fornece a orientação (suavizada). Com IMU, o IMU continua mandando. */
+    private fun withMarkerRotation(p: HandPose, blob: TrackedBlob?, side: Int): HandPose {
+        val rot = blob?.rotation
+        if (rot == null || p.orientationValid) {
+            if (rot == null) markerQ[side] = null
+            return p
+        }
+        var q = ArucoTrackingEngine.toWorldImuQuat(rot, renderer.headRotation)
+        val prev = markerQ[side]
+        if (prev != null) {
+            // nlerp com o quadro anterior (corta o tremor do solvePnP)
+            val sign = if (prev.w * q.w + prev.x * q.x + prev.y * q.y + prev.z * q.z < 0f) -1f else 1f
+            val a = 0.5f
+            q = com.joyconxr.core.Quaternion(
+                prev.w + (sign * q.w - prev.w) * a, prev.x + (sign * q.x - prev.x) * a,
+                prev.y + (sign * q.y - prev.y) * a, prev.z + (sign * q.z - prev.z) * a
+            ).normalized()
+        }
+        markerQ[side] = q
+        return p.copy(orientation = q, orientationValid = true)
+    }
+
+    /** Mostra a folha de marcadores (para imprimir) e salva na galeria. */
+    private fun showMarkers() {
+        val bmp = try { assets.open("markers/folha_marcadores.png").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null }
+        if (bmp == null) { toast("Folha de marcadores não encontrada."); return }
+        val iv = android.widget.ImageView(this).apply {
+            setImageBitmap(bmp); adjustViewBounds = true; setBackgroundColor(Color.WHITE)
+        }
+        val sv = android.widget.ScrollView(this).apply { addView(iv) }
+        AlertDialog.Builder(this)
+            .setTitle("Marcadores ArUco (imprima a 100%, quadrado de 50 mm)")
+            .setView(sv)
+            .setPositiveButton("SALVAR NA GALERIA") { _, _ -> saveMarkerSheet(bmp) }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    private fun saveMarkerSheet(bmp: Bitmap) {
+        try {
+            val v = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "Dayly-marcadores.png")
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Dayly")
+            }
+            val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
+            if (uri == null) { toast("Não consegui salvar."); return }
+            contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            toast("Salvo em Imagens/Dayly. Imprima a 100%.")
+        } catch (e: Exception) {
+            toast("Falha ao salvar: ${e.message}")
+        }
     }
 
     private fun attachAxes(m: JoyConSensorManager, side: Int) {
@@ -601,6 +671,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
 
+        val fpx = CameraModel(fovDeg, rgba.cols(), rgba.rows(), calib.markerDiameterM).focalPx
+        if (arucoEnabled && aruco != null) {
+            try {
+                val a = aruco!!.process(rgba, fpx)
+                arucoBlobL = a.first; arucoBlobR = a.second
+            } catch (e: Throwable) {
+                arucoEnabled = false; arucoBlobL = null; arucoBlobR = null
+                toast("ArUco falhou e foi desativado: ${e.javaClass.simpleName}")
+            }
+        } else { arucoBlobL = null; arucoBlobR = null }
         blobL = trackerL.process(rgba)
         blobR = trackerR.process(rgba)
         // cores parecidas (ex.: menta e azul-céu): os dois rastreadores podem travar no mesmo Joy-Con
@@ -923,6 +1003,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         stopSource()
         if (openCvOk) { trackerL.release(); trackerR.release() }
         handTracker?.close()
+        aruco?.close()
         previewMat?.release()
     }
 }
