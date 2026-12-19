@@ -16,14 +16,18 @@ data class HsvRange(
     val vMin: Int, val vMax: Int
 ) {
     companion object {
+        /** Pisos de saturação/brilho: tons de parede, pele e sombra ficam abaixo disso. */
+        const val MIN_SAT = 90
+        const val MIN_VAL = 60
+
         /** Cria uma faixa em torno de uma cor amostrada (toque na prévia da câmera). */
-        fun around(h: Int, s: Int, v: Int, hTol: Int = 12, sTol: Int = 70, vTol: Int = 80): HsvRange {
+        fun around(h: Int, s: Int, v: Int, hTol: Int = 8, sTol: Int = 60, vTol: Int = 70): HsvRange {
             val lo = (h - hTol + 180) % 180
             val hi = (h + hTol) % 180
             return HsvRange(
                 lo, hi,
-                (s - sTol).coerceAtLeast(40), (s + sTol).coerceAtMost(255),
-                (v - vTol).coerceAtLeast(40), (v + vTol).coerceAtMost(255)
+                (s - sTol).coerceAtLeast(MIN_SAT), (s + sTol).coerceAtMost(255),
+                (v - vTol).coerceAtLeast(MIN_VAL), (v + vTol).coerceAtMost(255)
             )
         }
     }
@@ -56,12 +60,42 @@ class ColorTrackingEngine(
     private val hsv = Mat()
     private val mask = Mat()
     private val mask2 = Mat()
+    private val bg = Mat()
+    @Volatile private var learnBg = false
+    @Volatile var hasBackground = false
+        private set
+    private var lastX = -1f
+    private var lastY = -1f
+    private var seen = 0
+    private var missed = 0
     private val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(5.0, 5.0))
 
     /** Máscara da última chamada (para depuração visual). Não liberar. */
     val lastMask: Mat get() = mask
 
+    /**
+     * Memoriza como "ambiente" tudo que hoje casa com a faixa de cor. Chame com o
+     * controle fora da imagem; esses pontos passam a ser ignorados.
+     */
+    fun learnBackground() { learnBg = true }
+    fun clearBackground() { learnBg = false; hasBackground = false; bg.release() }
+
     fun process(frameRgba: Mat): TrackedBlob? {
+        val b = processInner(frameRgba)
+        if (b == null) {
+            seen = 0
+            if (++missed > 8) { lastX = -1f; lastY = -1f }
+            return null
+        }
+        // exige 2 quadros seguidos perto um do outro antes de aceitar (corta lampejos)
+        val near = lastX >= 0f && Math.hypot((b.xNorm - lastX).toDouble(), (b.yNorm - lastY).toDouble()) < 0.25
+        lastX = b.xNorm; lastY = b.yNorm
+        seen = if (near || seen == 0) seen + 1 else 1
+        missed = 0
+        return if (seen >= 2) b else null
+    }
+
+    private fun processInner(frameRgba: Mat): TrackedBlob? {
         val scale = workWidth.toDouble() / frameRgba.cols()
         val h = (frameRgba.rows() * scale).toInt().coerceAtLeast(1)
         Imgproc.resize(frameRgba, small, Size(workWidth.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
@@ -72,6 +106,20 @@ class ColorTrackingEngine(
         Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, kernel)
         Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_CLOSE, kernel)
 
+        if (learnBg) {
+            learnBg = false
+            bg.release()
+            Imgproc.dilate(mask, bg, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(13.0, 13.0)))
+            hasBackground = true
+        }
+        if (hasBackground && !bg.empty() && bg.size() == mask.size()) {
+            val inv = Mat()
+            Core.bitwise_not(bg, inv)
+            Core.bitwise_and(mask, inv, mask)
+            inv.release()
+            Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, kernel)
+        }
+
         val contours = ArrayList<MatOfPoint>()
         val hierarchy = Mat()
         val maskCopy = mask.clone()
@@ -79,11 +127,33 @@ class ColorTrackingEngine(
         maskCopy.release()
         hierarchy.release()
 
+        // escolhe o contorno mais "sólido" e grande; descarta manchas esparsas,
+        // minúsculas ou que ocupam boa parte da imagem (parede, céu, roupa)
+        val frameArea = small.cols().toDouble() * small.rows()
         var best: MatOfPoint? = null
         var bestArea = 0.0
+        var bestScore = 0.0
         for (c in contours) {
             val a = Imgproc.contourArea(c)
-            if (a > bestArea) { bestArea = a; best = c }
+            if (a < 12.0 || a > frameArea * 0.30) continue
+            val hull = org.opencv.core.MatOfInt()
+            Imgproc.convexHull(c, hull)
+            val pts = c.toArray()
+            val hp = Array(hull.rows()) { pts[hull.get(it, 0)[0].toInt()] }
+            val hullMat = MatOfPoint(*hp)
+            val hullArea = Imgproc.contourArea(hullMat)
+            hull.release(); hullMat.release()
+            val solidity = if (hullArea > 0) a / hullArea else 0.0
+            if (solidity < 0.70) continue
+            var score = a * solidity * solidity
+            if (lastX >= 0f) {
+                val m = Imgproc.moments(c)
+                if (m.m00 > 0) {
+                    val d = Math.hypot(m.m10 / m.m00 / small.cols() - lastX, m.m01 / m.m00 / small.rows() - lastY)
+                    if (d < 0.2) score *= 1.5  // prefere o que já estava sendo seguido
+                }
+            }
+            if (score > bestScore) { bestScore = score; bestArea = a; best = c }
         }
         if (best == null) { contours.forEach { it.release() }; return null }
 
@@ -126,6 +196,6 @@ class ColorTrackingEngine(
     }
 
     fun release() {
-        small.release(); hsv.release(); mask.release(); mask2.release(); kernel.release()
+        small.release(); bg.release(); hsv.release(); mask.release(); mask2.release(); kernel.release()
     }
 }

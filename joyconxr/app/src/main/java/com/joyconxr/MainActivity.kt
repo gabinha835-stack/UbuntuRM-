@@ -299,6 +299,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             b.text = if (handTrackingEnabled) "MÃO: ON" else "MÃO: OFF"
             if (handTracker == null) toast("MediaPipe não foi inicializado; use o rastreio por cor.")
         }
+        btn("AMBIENTE: OFF") { b ->
+            if (!openCvOk) { toast("OpenCV indisponível."); return@btn }
+            if (trackerL.hasBackground || trackerR.hasBackground) {
+                trackerL.clearBackground(); trackerR.clearBackground()
+                b.text = "AMBIENTE: OFF"; toast("Ambiente esquecido.")
+            } else {
+                trackerL.learnBackground(); trackerR.learnBackground()
+                b.text = "AMBIENTE: ON"
+                toast("Ambiente memorizado. Tire os Joy-Cons da imagem ao tocar; objetos dessa cor serão ignorados.")
+            }
+        }
         btn("COR ESQ") { pendingCapture.set(0) }
         btn("COR DIR") { pendingCapture.set(1) }
         btn("PRESET ESQ") { showPresetDialog(0) }
@@ -558,7 +569,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun setTrackerRange(side: Int, range: HsvRange) {
         if (!openCvOk) return
-        if (side == 0) trackerL.range = range else trackerR.range = range
+        if (side == 0) { trackerL.range = range; trackerL.clearBackground() } else { trackerR.range = range; trackerR.clearBackground() }
     }
 
     private fun controllerFor(side: Int) = if (side == 0) renderer.left else renderer.right
