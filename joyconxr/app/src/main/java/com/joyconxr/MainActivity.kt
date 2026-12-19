@@ -70,6 +70,7 @@ import com.joyconxr.tracking.MotionTrackingEngine
 import com.joyconxr.tracking.PositionQuality
 import com.joyconxr.tracking.TrackingMode
 import com.joyconxr.input.GamepadInput
+import com.joyconxr.shizuku.ShizukuHelper
 import com.joyconxr.vision.CameraFrameSource
 import com.joyconxr.vision.ColorSampler
 import com.joyconxr.vision.ColorTrackingEngine
@@ -336,6 +337,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         btn("PRESET ESQ") { showPresetDialog(0) }
         btn("PRESET DIR") { showPresetDialog(1) }
         btn("DOCK") { dock?.toggle() }
+        btn("SHIZUKU") { onShizukuButton() }
         btn("GYRO") { startGyroCalibration() }
         btn("EIXOS") { onAxisButton() }
         btn("CENTRO") { recenter() }
@@ -422,6 +424,39 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun attachAxes(m: JoyConSensorManager, side: Int) {
         calib.axisCal[side]?.let { m.axes = it }
+    }
+
+    @Volatile private var shizukuInfo = ""
+
+    private fun onShizukuButton() {
+        when (ShizukuHelper.status()) {
+            ShizukuHelper.Status.NOT_RUNNING ->
+                toast("Shizuku não está rodando. Abra o app Shizuku e inicie o serviço (depuração sem fio ou ADB).")
+            ShizukuHelper.Status.NO_PERMISSION ->
+                ShizukuHelper.requestPermission { ok ->
+                    runOnUiThread {
+                        toast(if (ok) "Permissão do Shizuku concedida." else "Permissão do Shizuku negada.")
+                        if (ok) runShizukuDiagnosis()
+                    }
+                }
+            ShizukuHelper.Status.READY -> runShizukuDiagnosis()
+        }
+    }
+
+    private fun runShizukuDiagnosis() {
+        toast("Lendo dispositivos de entrada via Shizuku…")
+        Thread {
+            val (summary, text) = ShizukuHelper.diagnose()
+            shizukuInfo = summary
+            runOnUiThread {
+                AlertDialog.Builder(this)
+                    .setTitle(summary)
+                    .setMessage(android.text.SpannableString(text.take(6000)))
+                    .setPositiveButton("OK", null)
+                    .show()
+                    .also { d -> (d.findViewById<TextView>(android.R.id.message))?.setTextIsSelectable(true) }
+            }
+        }.start()
     }
 
     /** Explica por que não dá para calibrar: sem fonte de IMU, ou algum Joy-Con sem dados de sensor. */
@@ -734,6 +769,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 .append(if (paired.isEmpty()) "nenhum" else paired.joinToString { it.side.name.take(1) })
                 .append('\n')
         }
+        sb.append("Shizuku: ").append(when (ShizukuHelper.status()) {
+            ShizukuHelper.Status.NOT_RUNNING -> "não está rodando"
+            ShizukuHelper.Status.NO_PERMISSION -> "rodando, falta permissão (botão SHIZUKU)"
+            ShizukuHelper.Status.READY -> "pronto"
+        }).append(if (shizukuInfo.isNotEmpty()) " | $shizukuInfo" else "").append('\n')
         sb.append("Entrada Android: ESQ ").append(if (gamepad.leftPresent) "ok" else "—")
             .append(" | DIR ").append(if (gamepad.rightPresent) "ok" else "—")
             .append("  (").append(gamepad.summary).append(")\n")
