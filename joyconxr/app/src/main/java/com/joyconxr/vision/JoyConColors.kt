@@ -44,6 +44,11 @@ object JoyConColors {
         JoyConColor("Azul pastel", 0xFF96DCFF.toInt(), reliable = false),
         JoyConColor("Rosa pastel", 0xFFFFB4DC.toInt(), reliable = false),
         JoyConColor("Verde pastel", 0xFFB4F0B4.toInt(), reliable = false),
+        // Edição Animal Crossing (medido numa foto): menta H≈85 S≈100, azul-céu H≈92 S≈140
+        JoyConColor("Menta (Animal Crossing)", 0xFF7DC8BE.toInt(),
+            override = HsvRange(77, 93, 40, 200, 55, 255)),
+        JoyConColor("Azul-céu (Animal Crossing)", 0xFF64CDD7.toInt(),
+            override = HsvRange(87, 103, 70, 255, 55, 255)),
         JoyConColor("Cinza", 0xFF828282.toInt(), reliable = false,
             override = HsvRange(0, 179, 0, 60, 60, 200))
     )

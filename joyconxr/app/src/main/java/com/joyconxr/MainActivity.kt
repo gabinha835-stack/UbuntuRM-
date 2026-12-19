@@ -591,6 +591,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         blobL = trackerL.process(rgba)
         blobR = trackerR.process(rgba)
+        // cores parecidas (ex.: menta e azul-céu): os dois rastreadores podem travar no mesmo Joy-Con
+        val bl = blobL; val br = blobR
+        if (bl != null && br != null &&
+            Math.hypot((bl.xNorm - br.xNorm).toDouble(), (bl.yNorm - br.yNorm).toDouble()) < 0.05) {
+            if (bl.confidence >= br.confidence) blobR = null else blobL = null
+        }
         if (handTrackingEnabled && handTracker != null) {
             try {
                 val hands = handTracker!!.process(rgba)

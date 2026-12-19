@@ -16,18 +16,19 @@ data class HsvRange(
     val vMin: Int, val vMax: Int
 ) {
     companion object {
-        /** Pisos de saturação/brilho: tons de parede, pele e sombra ficam abaixo disso. */
-        const val MIN_SAT = 90
-        const val MIN_VAL = 60
-
-        /** Cria uma faixa em torno de uma cor amostrada (toque na prévia da câmera). */
+        /**
+         * Cria uma faixa em torno de uma cor amostrada (toque na prévia da câmera).
+         * Os pisos de saturação e brilho acompanham a amostra (metade dela): cor neon exige
+         * saturação alta (parede, pele e sombra ficam de fora), cor pastel aceita saturação baixa.
+         */
         fun around(h: Int, s: Int, v: Int, hTol: Int = 8, sTol: Int = 60, vTol: Int = 70): HsvRange {
-            val lo = (h - hTol + 180) % 180
-            val hi = (h + hTol) % 180
+            val tol = if (s < 150) hTol + 3 else hTol   // matiz é mais ruidoso em cor pouco saturada
+            val lo = (h - tol + 180) % 180
+            val hi = (h + tol) % 180
             return HsvRange(
                 lo, hi,
-                (s - sTol).coerceAtLeast(MIN_SAT), (s + sTol).coerceAtMost(255),
-                (v - vTol).coerceAtLeast(MIN_VAL), (v + vTol).coerceAtMost(255)
+                (s / 2).coerceAtLeast(30), 255,
+                (v / 2).coerceAtLeast(40), 255
             )
         }
     }
