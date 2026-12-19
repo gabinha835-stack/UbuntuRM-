@@ -424,12 +424,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         calib.axisCal[side]?.let { m.axes = it }
     }
 
+    /** Explica por que não dá para calibrar: sem fonte de IMU, ou algum Joy-Con sem dados de sensor. */
+    private fun imuReady(what: String): Boolean {
+        if (source == Source.NONE) {
+            toast("Sem fonte de IMU: o Bluetooth do Android só entrega botões. Para calibrar $what, troque \"Fonte\" para UDP (ponte no PC) ou ROOT.")
+            return false
+        }
+        val l = sensorL?.state?.connected == true
+        val r = sensorR?.state?.connected == true
+        if (!l || !r) {
+            toast("Sem dados de sensor de: " + listOfNotNull(if (!l) "esquerdo" else null, if (!r) "direito" else null).joinToString(" e ") +
+                ". Pareado no Android não basta: a fonte (${source.label}) precisa receber os reports do IMU.")
+            return false
+        }
+        return true
+    }
+
     private fun startGyroCalibration() {
         val l = sensorL; val r = sensorR
-        if (l == null || r == null || !l.state.connected || !r.state.connected) {
-            toast("Conecte os dois Joy-Cons antes de calibrar o giroscópio.")
-            return
-        }
+        if (!imuReady("o giroscópio")) return
+        if (l == null || r == null) return
         calib.gyroDone = false
         toast("Mantenha os controles PARADOS por 2 s…")
         var pending = 2
@@ -454,10 +468,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
      */
     private fun onAxisButton() {
         val ms = arrayOf(sensorL, sensorR)
-        if (ms.any { it == null || !it.state.connected }) {
-            toast("Conecte os dois Joy-Cons antes de calibrar os eixos.")
-            return
-        }
+        if (!imuReady("os eixos")) return
         if (axisPhase == 0) {
             toast("Pose 1: controles PARADOS, planos na mesa, botões para cima…")
             captureBoth(ms) { flat ->

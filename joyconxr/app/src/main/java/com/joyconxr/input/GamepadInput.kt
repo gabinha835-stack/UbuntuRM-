@@ -53,6 +53,7 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
 
     private fun isPad(d: InputDevice?): Boolean {
         if (d == null || d.isVirtual) return false
+        if (isJoyCon(d.name)) return true
         val s = d.sources
         return (s and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (s and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
@@ -61,8 +62,8 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
     private fun isJoyCon(n: String) = n.contains("Joy-Con", ignoreCase = true) || n.contains("JoyCon", ignoreCase = true)
 
     private fun sideOfName(n: String): Int = when {
-        n.contains("(L)") || n.contains("Joy-Con L", ignoreCase = true) -> 0
-        n.contains("(R)") || n.contains("Joy-Con R", ignoreCase = true) -> 1
+        n.contains("(L)") || n.contains("Joy-Con L", ignoreCase = true) || n.contains("Left", ignoreCase = true) -> 0
+        n.contains("(R)") || n.contains("Joy-Con R", ignoreCase = true) || n.contains("Right", ignoreCase = true) -> 1
         else -> -1
     }
 
