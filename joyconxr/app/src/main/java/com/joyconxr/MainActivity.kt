@@ -690,8 +690,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun updateHud() {
         val poses = lastPoses
-        calib.leftConnected = sensorL?.state?.connected == true
-        calib.rightConnected = sensorR?.state?.connected == true
+        calib.leftConnected = sensorL?.state?.connected == true || gamepad.leftPresent
+        calib.rightConnected = sensorR?.state?.connected == true || gamepad.rightPresent
 
         if (testStep != calib.step) {
             testStep = calib.step
@@ -723,6 +723,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 .append(if (paired.isEmpty()) "nenhum" else paired.joinToString { it.side.name.take(1) })
                 .append('\n')
         }
+        sb.append("Entrada Android: ESQ ").append(if (gamepad.leftPresent) "ok" else "—")
+            .append(" | DIR ").append(if (gamepad.rightPresent) "ok" else "—")
+            .append("  (").append(gamepad.summary).append(")\n")
         if (!openCvOk) sb.append("OpenCV indisponível: sem color tracking.\n")
         if (poses != null) {
             sb.append(handLine("ESQ", poses.first, sensorL))
@@ -738,7 +741,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             "IMU ok (bat ${st.battery}/4, " +
                 (if (st.axesCalibrated) "eixos ok" else "EIXOS NÃO CALIBRADOS") + ", " +
                 (if (st.gyroBiasKnown) "gyro ok" else "gyro NÃO CALIBRADO") + ")"
-        } else "sem IMU"
+        } else if ((name == "ESQ" && gamepad.leftPresent) || (name == "DIR" && gamepad.rightPresent)) "botões ok (sem IMU: sem giroscópio via Android)"
+        else "sem IMU"
         val rot = if (p.orientationValid) {
             val e = p.orientation.toEuler()
             "rot P%.0f Y%.0f R%.0f".format(e.pitch, e.yaw, e.roll)

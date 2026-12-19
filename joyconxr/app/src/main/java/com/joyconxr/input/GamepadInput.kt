@@ -18,16 +18,24 @@ import com.joyconxr.bluetooth.JoyConButtons
 class GamepadInput(context: Context) : InputManager.InputDeviceListener {
     private val im = context.getSystemService(Context.INPUT_SERVICE) as InputManager
 
+    /** Estado de cada aparelho. [route]: 0 só esquerdo, 1 só direito, 2 dividido (gamepad comum), 3 espelhado (Joy-Con avulso). */
+    private class Dev(val id: Int, val name: String, val route: Int) {
+        @Volatile var maskL = 0
+        @Volatile var maskR = 0
+        @Volatile var stickL = Pair(0f, 0f)
+        @Volatile var stickR = Pair(0f, 0f)
+    }
+
+    private val devs = java.util.concurrent.ConcurrentHashMap<Int, Dev>()
+
     @Volatile var connected = false
         private set
-    @Volatile var mirrored = false
+    @Volatile var leftPresent = false
         private set
-
-    // estado por lado (acessado do thread de UI e do GL)
-    @Volatile private var maskL = 0
-    @Volatile private var maskR = 0
-    @Volatile private var stickL = Pair(0f, 0f)
-    @Volatile private var stickR = Pair(0f, 0f)
+    @Volatile var rightPresent = false
+        private set
+    @Volatile var summary = "nenhum"
+        private set
 
     fun start() {
         im.registerInputDeviceListener(this, null)
@@ -38,10 +46,10 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
         im.unregisterInputDeviceListener(this)
     }
 
-    fun buttonsLeft() = JoyConButtons(maskL or if (mirrored) maskR else 0)
-    fun buttonsRight() = JoyConButtons(maskR or if (mirrored) maskL else 0)
-    fun stickLeft() = if (mirrored && stickL == Pair(0f, 0f)) stickR else stickL
-    fun stickRight() = if (mirrored && stickR == Pair(0f, 0f)) stickL else stickR
+    fun buttonsLeft() = JoyConButtons(devs.values.fold(0) { acc, d -> acc or d.maskL })
+    fun buttonsRight() = JoyConButtons(devs.values.fold(0) { acc, d -> acc or d.maskR })
+    fun stickLeft(): Pair<Float, Float> = devs.values.map { it.stickL }.firstOrNull { it != Pair(0f, 0f) } ?: Pair(0f, 0f)
+    fun stickRight(): Pair<Float, Float> = devs.values.map { it.stickR }.firstOrNull { it != Pair(0f, 0f) } ?: Pair(0f, 0f)
 
     private fun isPad(d: InputDevice?): Boolean {
         if (d == null || d.isVirtual) return false
@@ -50,59 +58,115 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
             (s and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
     }
 
+    private fun isJoyCon(n: String) = n.contains("Joy-Con", ignoreCase = true) || n.contains("JoyCon", ignoreCase = true)
+
+    private fun sideOfName(n: String): Int = when {
+        n.contains("(L)") || n.contains("Joy-Con L", ignoreCase = true) -> 0
+        n.contains("(R)") || n.contains("Joy-Con R", ignoreCase = true) -> 1
+        else -> -1
+    }
+
+    /** Reconstrói a lista a partir do Android (cada Joy-Con pareado vira um aparelho próprio). */
     private fun refresh() {
-        var any = false
-        var single = false
+        val seen = HashSet<Int>()
+        val names = ArrayList<String>()
+        var l = false
+        var r = false
+        // Joy-Cons sem (L)/(R) no nome: se vierem dois, o primeiro é o esquerdo e o segundo o direito
+        val unsided = im.inputDeviceIds.sorted().mapNotNull { im.getInputDevice(it) }
+            .filter { isPad(it) && isJoyCon(it.name) && sideOfName(it.name) < 0 }.map { it.id }
         for (id in im.inputDeviceIds) {
             val d = im.getInputDevice(id) ?: continue
             if (!isPad(d)) continue
-            any = true
-            if (d.name.contains("Joy-Con", ignoreCase = true) && !d.name.contains("(L/R)", ignoreCase = true)) single = true
+            seen += id
+            val side = if (isJoyCon(d.name)) {
+                val n = sideOfName(d.name)
+                if (n >= 0) n else if (unsided.size >= 2) unsided.indexOf(id).coerceAtMost(1) else -1
+            } else -1
+            val route = when {
+                isJoyCon(d.name) && side == 0 -> 0
+                isJoyCon(d.name) && side == 1 -> 1
+                isJoyCon(d.name) -> 3
+                else -> 2
+            }
+            val old = devs[id]
+            if (old == null || old.route != route) devs[id] = Dev(id, d.name, route)
+            names += d.name
+            if (route == 0 || route >= 2) l = true
+            if (route == 1 || route >= 2) r = true
         }
-        connected = any
-        mirrored = any && single
-        if (!any) { maskL = 0; maskR = 0; stickL = Pair(0f, 0f); stickR = Pair(0f, 0f) }
+        devs.keys.retainAll(seen)
+        connected = seen.isNotEmpty()
+        leftPresent = l
+        rightPresent = r
+        summary = if (names.isEmpty()) "nenhum" else names.joinToString(", ")
     }
 
     override fun onInputDeviceAdded(id: Int) = refresh()
     override fun onInputDeviceRemoved(id: Int) = refresh()
     override fun onInputDeviceChanged(id: Int) = refresh()
 
+    private fun dev(e: InputDevice?): Dev? {
+        if (!isPad(e)) return null
+        var d = devs[e!!.id]
+        if (d == null) { refresh(); d = devs[e.id] }
+        return d
+    }
+
     /** Retorna true se o evento foi consumido. */
     fun onKey(e: KeyEvent): Boolean {
-        if (!isPad(e.device)) return false
-        if (!connected) refresh()
+        val d = dev(e.device) ?: return false
         val down = e.action == KeyEvent.ACTION_DOWN
-        val (side, bit) = map(e.keyCode) ?: return false
-        if (side == 0) maskL = if (down) maskL or bit else maskL and bit.inv()
-        else maskR = if (down) maskR or bit else maskR and bit.inv()
+        val (mapSide, bit) = map(e.keyCode) ?: return false
+        // Joy-Con de um lado só: tudo que ele manda vale para o lado dele
+        val sides = when (d.route) {
+            0 -> intArrayOf(0)
+            1 -> intArrayOf(1)
+            3 -> intArrayOf(0, 1)
+            else -> intArrayOf(mapSide)
+        }
+        for (sd in sides) {
+            if (sd == 0) d.maskL = if (down) d.maskL or bit else d.maskL and bit.inv()
+            else d.maskR = if (down) d.maskR or bit else d.maskR and bit.inv()
+        }
         return true
     }
 
     fun onMotion(e: MotionEvent): Boolean {
-        if (!isPad(e.device) || e.action != MotionEvent.ACTION_MOVE) return false
-        if (!connected) refresh()
+        val d = dev(e.device) ?: return false
+        if (e.action != MotionEvent.ACTION_MOVE) return false
         fun ax(a: Int) = dz(e.getAxisValue(a))
         // Y do Android cresce para baixo; Joy-Con: para cima é positivo
-        stickL = Pair(ax(MotionEvent.AXIS_X), -ax(MotionEvent.AXIS_Y))
-        val rx = if (ax(MotionEvent.AXIS_Z) != 0f || ax(MotionEvent.AXIS_RZ) != 0f) ax(MotionEvent.AXIS_Z) else ax(MotionEvent.AXIS_RX)
-        val ry = if (ax(MotionEvent.AXIS_Z) != 0f || ax(MotionEvent.AXIS_RZ) != 0f) ax(MotionEvent.AXIS_RZ) else ax(MotionEvent.AXIS_RY)
-        stickR = Pair(rx, -ry)
+        val main = Pair(ax(MotionEvent.AXIS_X), -ax(MotionEvent.AXIS_Y))
+        val altZ = ax(MotionEvent.AXIS_Z) != 0f || ax(MotionEvent.AXIS_RZ) != 0f
+        val sec = Pair(
+            if (altZ) ax(MotionEvent.AXIS_Z) else ax(MotionEvent.AXIS_RX),
+            -(if (altZ) ax(MotionEvent.AXIS_RZ) else ax(MotionEvent.AXIS_RY))
+        )
+        when (d.route) {
+            0 -> d.stickL = main
+            1 -> d.stickR = main
+            3 -> { d.stickL = main; d.stickR = main }
+            else -> { d.stickL = main; d.stickR = sec }
+        }
         // gatilhos analógicos (PS4/Xbox muitas vezes só mandam eixo)
         val lt = maxOf(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f
         val rt = maxOf(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f
-        maskL = if (lt) maskL or TRIG_L else maskL and TRIG_L.inv()
-        maskR = if (rt) maskR or TRIG_R else maskR and TRIG_R.inv()
+        if (d.route == 2) {
+            d.maskL = if (lt) d.maskL or JoyConButtons.ZL else d.maskL and JoyConButtons.ZL.inv()
+            d.maskR = if (rt) d.maskR or JoyConButtons.ZR else d.maskR and JoyConButtons.ZR.inv()
+        }
         // direcional como eixo hat
         val hx = e.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hy = e.getAxisValue(MotionEvent.AXIS_HAT_Y)
         val dm = JoyConButtons.LEFT or JoyConButtons.RIGHT or JoyConButtons.UP or JoyConButtons.DOWN
-        var d = 0
-        if (hx < -0.5f) d = d or JoyConButtons.LEFT
-        if (hx > 0.5f) d = d or JoyConButtons.RIGHT
-        if (hy < -0.5f) d = d or JoyConButtons.UP
-        if (hy > 0.5f) d = d or JoyConButtons.DOWN
-        maskL = (maskL and dm.inv()) or d
+        var dir = 0
+        if (hx < -0.5f) dir = dir or JoyConButtons.LEFT
+        if (hx > 0.5f) dir = dir or JoyConButtons.RIGHT
+        if (hy < -0.5f) dir = dir or JoyConButtons.UP
+        if (hy > 0.5f) dir = dir or JoyConButtons.DOWN
+        if (d.route != 1) d.maskL = (d.maskL and dm.inv()) or dir
+        else d.maskR = (d.maskR and dm.inv()) or dir
         return true
     }
 
@@ -129,8 +193,4 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
         else -> null
     }
 
-    private companion object {
-        const val TRIG_L = JoyConButtons.ZL
-        const val TRIG_R = JoyConButtons.ZR
-    }
 }
