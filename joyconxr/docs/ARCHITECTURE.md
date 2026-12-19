@@ -1,4 +1,4 @@
-# JoyconXR — Arquitetura e limitações reais
+# Daynew — Arquitetura e limitações reais
 
 ## Módulos (pacote `com.joyconxr`)
 
@@ -58,6 +58,6 @@ colorido (bola/LED difuso) preso ao controle. A calibração de cor (HSV) é fei
 tocando no objeto na prévia da câmera.
 
 ### 4. APK
-O ambiente onde o código foi gerado não tem Android SDK/Gradle rodando; o APK precisa
-ser compilado por você com Android Studio ou `./gradlew assembleDebug`.
+O APK é compilado pelo GitHub Actions com Android SDK/Gradle; também pode ser
+compilado localmente com Android Studio ou `./gradlew assembleDebug`.
 Ver `README.md`.
