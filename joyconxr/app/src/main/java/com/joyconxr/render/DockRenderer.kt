@@ -42,6 +42,8 @@ class DockRenderer(private val gl: GlDraw) {
     private var prevToggle = false
     private var prevCtrlClick = false
     private var suppress = false
+    /** true durante o Beat Saber com o dock fechado: sem linha de apontar e sem abrir o menu. */
+    @Volatile var gameMode = false
 
     private val uv = FloatArray(2)
     private val model = FloatArray(16)
@@ -113,6 +115,14 @@ class DockRenderer(private val gl: GlDraw) {
             right.buttons.pressed(JoyConButtons.ZR or JoyConButtons.R or JoyConButtons.A) ||
             left.buttons.pressed(JoyConButtons.ZL or JoyConButtons.L)
 
+        if (!dock.visible && gameMode) {
+            hasRay = false; hasHit = false
+            if (wasDown && downTarget != Dock.TARGET_NONE) dock.postPointer(downTarget, lastX, lastY, PanelApp.UP)
+            wasDown = false; downTarget = Dock.TARGET_NONE
+            prevCtrlClick = ctrlClick
+            suppress = true
+            return
+        }
         if (!dock.visible) {
             // dock fechado: só a linha; apertar o botão abre o menu de modelos
             hasHit = false

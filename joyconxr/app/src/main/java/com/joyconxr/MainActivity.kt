@@ -54,6 +54,7 @@ import com.joyconxr.dock.apps.ColorsApp
 import com.joyconxr.dock.apps.ModelsApp
 import com.joyconxr.dock.apps.PaintApp
 import com.joyconxr.dock.apps.PongApp
+import com.joyconxr.dock.apps.SaberApp
 import com.joyconxr.bluetooth.JoyConTransport
 import com.joyconxr.render.ControllerModels
 import com.joyconxr.render.GlbModel
@@ -207,6 +208,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     ControllerModels.entries.map { it.name },
                     { side -> modelIdx[side] },
                     { side, idx -> applyModel(side, idx) }
+                ),
+                SaberApp(
+                    renderer.game,
+                    { bpm -> renderer.game.requestStart(bpm); dock?.visible = false },
+                    { renderer.game.requestStop() }
                 ),
                 ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
                 BrowserApp(this, rootLayout),
@@ -801,6 +807,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         super.onDestroy()
         dock?.stop()
         cameraSource?.stop()
+        renderer.game.release()
         stopSource()
         if (openCvOk) { trackerL.release(); trackerR.release() }
         handTracker?.close()

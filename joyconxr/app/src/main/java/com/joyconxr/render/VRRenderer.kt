@@ -34,6 +34,9 @@ class VRRenderer : GLSurfaceView.Renderer {
     val left = VirtualController3D(JoyConSide.LEFT)
     val right = VirtualController3D(JoyConSide.RIGHT)
 
+    val game = SaberGame()
+    private var lastFrameNs = 0L
+
     private val gl = GlDraw()
     private val dockR = DockRenderer(gl)
     private val modelL = FloatArray(16)
@@ -57,6 +60,7 @@ class VRRenderer : GLSurfaceView.Renderer {
     override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
         gl.init()
         dockR.init()
+        game.initGl(gl)
     }
 
     override fun onSurfaceChanged(unused: GL10?, w: Int, h: Int) {
@@ -72,6 +76,15 @@ class VRRenderer : GLSurfaceView.Renderer {
 
         val head = headRotation
         val d = dock
+        poses?.let {
+            computeModel(head, left, modelL)
+            computeModel(head, right, modelR)
+        }
+        val nowNs = System.nanoTime()
+        val frameDt = if (lastFrameNs == 0L) 0.016f else (nowNs - lastFrameNs) / 1e9f
+        lastFrameNs = nowNs
+        dockR.gameMode = game.active
+        game.update(frameDt, d?.visible == true, modelL, modelR)
         if (d != null && poses != null) {
             dockR.update(d, poses.first, poses.second, head, modelL, modelR, left.muzzleZ, right.muzzleZ, tapDown)
         }
@@ -122,8 +135,9 @@ class VRRenderer : GLSurfaceView.Renderer {
             gl.box(vp, tmp, 0.04f, 0.04f, 0.06f, 1f, 0.8f, 0.2f)
         }
 
-        drawHand(head, left)
-        drawHand(head, right)
+        game.drawWorld(gl, vp)
+        drawHand(left)
+        drawHand(right)
         dock?.let { dockR.draw(vp, it) }
     }
 
@@ -132,26 +146,33 @@ class VRRenderer : GLSurfaceView.Renderer {
         gl.lines(vp, model, line, 6, r, g, b, 1f, 3f)
     }
 
-    private fun drawHand(head: FloatArray, ctrl: VirtualController3D) {
-        val p = ctrl.pose ?: return
-
-        // posição no mundo
+    /** Matriz mundo da mão (posição + orientação). Falso se ainda não há pose. */
+    private fun computeModel(head: FloatArray, ctrl: VirtualController3D, dst: FloatArray): Boolean {
+        val p = ctrl.pose ?: return false
         var px = p.position.x; var py = p.position.y; var pz = p.position.z
         if (p.anchor == Anchor.HEAD) {
             vec[0] = px; vec[1] = py; vec[2] = pz; vec[3] = 1f
             Matrix.multiplyMV(out, 0, head, 0, vec, 0)
             px = out[0]; py = out[1]; pz = out[2]
         }
-
         // orientação: IMU (Z para cima) -> GL (Y para cima)
         val q = if (p.orientationValid) QM * p.orientation * QM_INV else Quaternion.IDENTITY
         quatToMatrix(q, rot)
         Matrix.setIdentityM(model, 0)
         Matrix.translateM(model, 0, px, py, pz)
-        Matrix.multiplyMM(tmp, 0, model, 0, rot, 0)
-        System.arraycopy(tmp, 0, model, 0, 16)
+        Matrix.multiplyMM(dst, 0, model, 0, rot, 0)
+        return true
+    }
 
-        System.arraycopy(model, 0, if (ctrl === left) modelL else modelR, 0, 16)
+    private fun drawHand(ctrl: VirtualController3D) {
+        val p = ctrl.pose ?: return
+        val mm = if (ctrl === left) modelL else modelR
+        val px = mm[12]; val py = mm[13]; val pz = mm[14]
+        System.arraycopy(mm, 0, model, 0, 16)
+        if (game.active) {
+            game.drawSaber(gl, vp, model, if (ctrl === left) 0 else 1)
+            return
+        }
         ctrl.draw(gl, vp, model)
 
         // indicador de posição: linha até o chão + cruz no chão. Verde = visual, laranja = mantida, vermelho = sem referência
