@@ -75,6 +75,7 @@ import com.joyconxr.tracking.TrackingMode
 import com.joyconxr.input.GamepadInput
 import com.joyconxr.shizuku.ShizukuHelper
 import com.joyconxr.vision.ArucoTrackingEngine
+import com.joyconxr.vision.SimpleMarkerEngine
 import com.joyconxr.vision.CameraFrameSource
 import com.joyconxr.vision.ColorSampler
 import com.joyconxr.vision.ColorTrackingEngine
@@ -119,6 +120,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var openCvOk = false
     private val cfgItems = ArrayList<CfgItem>()
     private var aruco: ArucoTrackingEngine? = null
+    private var simpleMarker: SimpleMarkerEngine? = null
+    @Volatile private var simpleEnabled = true
     @Volatile private var arucoEnabled = true
     @Volatile private var colorEnabled = false   // padrão: marcador ArUco ligado, cor desligada
     @Volatile private var arucoBlobL: TrackedBlob? = null
@@ -209,6 +212,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             trackerL = ColorTrackingEngine(calib.leftRange)
             trackerR = ColorTrackingEngine(calib.rightRange)
         }
+        simpleMarker = try { SimpleMarkerEngine(prefs.getInt("arucoMm", 50) / 1000f) } catch (e: Throwable) { null }
+        simpleEnabled = prefs.getBoolean("simpleEnabled", true)
         aruco = try { ArucoTrackingEngine(prefs.getInt("arucoMm", 50) / 1000f) } catch (e: Throwable) { toast("ArUco indisponível: ${e.javaClass.simpleName}"); null }
         handTracker = try {
             HandTrackingEngine(this)
@@ -382,12 +387,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             b.text = if (arucoEnabled) "ARUCO: ON" else "ARUCO: OFF"
         }
         cfg("Tela", "MARCADORES") { showMarkers() }
+        cfg("Rastreio", "SIMPLES: ${if (simpleEnabled) "ON" else "OFF"}") { b ->
+            simpleEnabled = !simpleEnabled && simpleMarker != null
+            prefs.edit().putBoolean("simpleEnabled", simpleEnabled).apply()
+            b.text = if (simpleEnabled) "SIMPLES: ON" else "SIMPLES: OFF"
+        }
         cfg("Rastreio", "MARCADOR: ${(prefs.getInt("arucoMm", 50))} mm") { b ->
             val opts = intArrayOf(50, 80, 100, 120, 150)
             val cur = prefs.getInt("arucoMm", 50)
             val next = opts[(opts.indexOf(cur).coerceAtLeast(0) + 1) % opts.size]
             prefs.edit().putInt("arucoMm", next).apply()
             aruco?.sideM = next / 1000f
+            simpleMarker?.sideM = next / 1000f
             b.text = "MARCADOR: $next mm"
             toast("Lado do quadrado preto: $next mm. Tem que ser a medida real do que você imprimiu ou desenhou.")
         }
@@ -501,25 +512,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     /** Mostra a folha de marcadores (para imprimir) e salva na galeria. */
-    private fun showMarkers() {
-        val bmp = try { assets.open("markers/folha_marcadores.png").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null }
+    private fun showMarkers(simple: Boolean = false) {
+        val file = if (simple) "markers/marcador_simples_gabarito.png" else "markers/folha_marcadores.png"
+        val bmp = try { assets.open(file).use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null }
         if (bmp == null) { toast("Folha de marcadores não encontrada."); return }
         val iv = android.widget.ImageView(this).apply {
             setImageBitmap(bmp); adjustViewBounds = true; setBackgroundColor(Color.WHITE)
         }
         val sv = android.widget.ScrollView(this).apply { addView(iv) }
         AlertDialog.Builder(this)
-            .setTitle("Marcadores ArUco (imprima a 100%, quadrado de 50 mm)")
+            .setTitle(if (simple) "Marcador simples: quadrado + bolinhas (100 mm)" else "Marcadores ArUco (50 mm, imprima a 100%)")
             .setView(sv)
-            .setPositiveButton("SALVAR NA GALERIA") { _, _ -> saveMarkerSheet(bmp) }
+            .setPositiveButton("SALVAR NA GALERIA") { _, _ -> saveMarkerSheet(bmp, if (simple) "Dayly-marcador-simples.png" else "Dayly-marcadores.png") }
+            .setNeutralButton(if (simple) "VER ARUCO" else "VER SIMPLES") { _, _ -> showMarkers(!simple) }
             .setNegativeButton("Fechar", null)
             .show()
     }
 
-    private fun saveMarkerSheet(bmp: Bitmap) {
+    private fun saveMarkerSheet(bmp: Bitmap, name: String) {
         try {
             val v = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "Dayly-marcadores.png")
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
                 put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
                 put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Dayly")
             }
@@ -700,15 +713,29 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         val fpx = CameraModel(fovDeg, rgba.cols(), rgba.rows(), calib.markerDiameterM).focalPx
+        var mL: TrackedBlob? = null
+        var mR: TrackedBlob? = null
         if (arucoEnabled && aruco != null) {
             try {
                 val a = aruco!!.process(rgba, fpx)
-                arucoBlobL = a.first; arucoBlobR = a.second
+                mL = a.first; mR = a.second
             } catch (e: Throwable) {
-                arucoEnabled = false; arucoBlobL = null; arucoBlobR = null
+                arucoEnabled = false
                 toast("ArUco falhou e foi desativado: ${e.javaClass.simpleName}")
             }
-        } else { arucoBlobL = null; arucoBlobR = null }
+        }
+        // marcador simples (quadrado + bolinhas): só procura o lado que o ArUco não achou
+        if (simpleEnabled && simpleMarker != null && (mL == null || mR == null)) {
+            try {
+                val sm = simpleMarker!!.process(rgba, fpx)
+                if (mL == null) mL = sm.first
+                if (mR == null) mR = sm.second
+            } catch (e: Throwable) {
+                simpleEnabled = false
+                toast("Marcador simples falhou e foi desativado: ${e.javaClass.simpleName}")
+            }
+        }
+        arucoBlobL = mL; arucoBlobR = mR
         if (colorEnabled) {
             blobL = trackerL.process(rgba)
             blobR = trackerR.process(rgba)
@@ -1034,6 +1061,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (openCvOk) { trackerL.release(); trackerR.release() }
         handTracker?.close()
         aruco?.close()
+        simpleMarker?.close()
         previewMat?.release()
     }
 }
