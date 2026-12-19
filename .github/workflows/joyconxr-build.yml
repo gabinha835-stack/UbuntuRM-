@@ -1,4 +1,4 @@
-name: JoyconXR - Build APK
+name: Daynew - Build APK
 
 on:
   push:
@@ -27,28 +27,27 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Sem gradle wrapper no repo: o Gradle é instalado pela action.
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
 
-      - name: Build debug APK
+      - name: Build Daynew APK
         run: gradle assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
-          name: joyconxr-debug-apk
+          name: daynew-debug-apk
           path: joyconxr/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Publicar APK na Release joyconxr-latest
+      - name: Publicar Daynew na Release daynew-latest
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: .
         run: |
           APK=joyconxr/app/build/outputs/apk/debug/app-debug.apk
-          cp "$APK" JoyconXR-debug.apk
-          gh release view joyconxr-latest >/dev/null 2>&1 || \
-            gh release create joyconxr-latest --prerelease --target "$GITHUB_SHA" \
-              --title "JoyconXR (build automático)" --notes "APK de debug gerado pelo Actions."
-          gh release upload joyconxr-latest JoyconXR-debug.apk --clobber
+          cp "$APK" Daynew-debug.apk
+          gh release view daynew-latest >/dev/null 2>&1 || \
+            gh release create daynew-latest --prerelease --target "$GITHUB_SHA" \
+              --title "Daynew (build automático)" --notes "APK de debug do Daynew."
+          gh release upload daynew-latest Daynew-debug.apk --clobber
