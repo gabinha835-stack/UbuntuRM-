@@ -169,8 +169,9 @@ class JoyConSensorManager(private val transport: JoyConTransport) {
         synchronized(this) {
             // --- calibração do bias do giroscópio
             if (biasRemaining > 0) {
-                biasSum[0] += rawG.x; biasSum[1] += rawG.y; biasSum[2] += rawG.z
-                biasSumSq[0] += rawG.x * rawG.x.toDouble(); biasSumSq[1] += rawG.y * rawG.y.toDouble(); biasSumSq[2] += rawG.z * rawG.z.toDouble()
+                val gx = rawG.x.toDouble(); val gy = rawG.y.toDouble(); val gz = rawG.z.toDouble()
+                biasSum[0] = biasSum[0] + gx; biasSum[1] = biasSum[1] + gy; biasSum[2] = biasSum[2] + gz
+                biasSumSq[0] = biasSumSq[0] + gx * gx; biasSumSq[1] = biasSumSq[1] + gy * gy; biasSumSq[2] = biasSumSq[2] + gz * gz
                 biasN++
                 if (--biasRemaining == 0) finishBias()
                 return
@@ -178,7 +179,7 @@ class JoyConSensorManager(private val transport: JoyConTransport) {
             // --- captura de aceleração (eixos)
             if (capRemaining > 0) {
                 if ((rawG - gyroBias).length() > MOVE_THRESHOLD) capMoved = true
-                capSum[0] += rawA.x; capSum[1] += rawA.y; capSum[2] += rawA.z
+                capSum[0] = capSum[0] + rawA.x.toDouble(); capSum[1] = capSum[1] + rawA.y.toDouble(); capSum[2] = capSum[2] + rawA.z.toDouble()
                 capN++
                 if (--capRemaining == 0) {
                     val cb = capCb; capCb = null
