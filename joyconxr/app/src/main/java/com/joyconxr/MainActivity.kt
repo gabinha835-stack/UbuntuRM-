@@ -60,6 +60,7 @@ import com.joyconxr.render.ControllerModels
 import com.joyconxr.render.GlbModel
 import com.joyconxr.render.VRRenderer
 import com.joyconxr.sensors.AxisCalibration
+import com.joyconxr.sensors.DigitalGyro
 import com.joyconxr.sensors.JoyConSensorManager
 import com.joyconxr.tracking.Anchor
 import com.joyconxr.tracking.CalStep
@@ -137,6 +138,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // cabeça (rotation vector do celular)
     private lateinit var sm: SensorManager
+    private var digitalGyro: DigitalGyro? = null
+    private var forceDigital = false
+    private var headMode = "—"
     private val rIn = FloatArray(16)
     private val rOut = FloatArray(16)
     private val rCol = FloatArray(16)
@@ -184,6 +188,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         calib = CalibrationManager(prefs)
         btManager = BluetoothManager(this)
         source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
+        forceDigital = prefs.getBoolean("forceDigital", false)
         sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         Matrix.setIdentityM(headGl, 0)
 
@@ -337,6 +342,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         btn("PRESET ESQ") { showPresetDialog(0) }
         btn("PRESET DIR") { showPresetDialog(1) }
         btn("DOCK") { dock?.toggle() }
+        btn("CABEÇA: ${if (forceDigital) "DIGITAL" else "AUTO"}") { b ->
+            forceDigital = !forceDigital
+            prefs.edit().putBoolean("forceDigital", forceDigital).apply()
+            b.text = if (forceDigital) "CABEÇA: DIGITAL" else "CABEÇA: AUTO"
+            startHeadSensors()
+            toast("Cabeça: $headMode")
+        }
         btn("SHIZUKU") { onShizukuButton() }
         btn("GYRO") { startGyroCalibration() }
         btn("EIXOS") { onAxisButton() }
@@ -775,6 +787,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 .append(if (paired.isEmpty()) "nenhum" else paired.joinToString { it.side.name.take(1) })
                 .append('\n')
         }
+        sb.append("Cabeça: ").append(headMode).append('\n')
         sb.append("Shizuku: ").append(when (ShizukuHelper.status()) {
             ShizukuHelper.Status.NOT_RUNNING -> "não está rodando"
             ShizukuHelper.Status.NO_PERMISSION -> "rodando, falta permissão (botão SHIZUKU)"
@@ -823,8 +836,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(e: SensorEvent) {
-        if (e.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR) return
+        if (e.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR && e.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
         SensorManager.getRotationMatrixFromVector(rIn, e.values)
+        applyHeadMatrix(rIn)
+    }
+
+    /** [matrix]: dispositivo -> mundo ENU (4x4 linha-principal). Vem do sensor de rotação ou do giroscópio digital. */
+    private fun applyHeadMatrix(matrix: FloatArray) {
+        if (matrix !== rIn) System.arraycopy(matrix, 0, rIn, 0, 16)
         val (ax, ay) = when (display?.rotation) {
             Surface.ROTATION_270 -> Pair(SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X)
             Surface.ROTATION_0 -> Pair(SensorManager.AXIS_X, SensorManager.AXIS_Y)
@@ -844,14 +863,45 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
+    /**
+     * Escolhe a fonte da orientação da cabeça: giroscópio (rotation vector de jogo) > rotation vector
+     * do Android (pode ser acel+bússola) > giroscópio digital próprio (acel + magnetômetro).
+     * [forceDigital] força o digital para teste.
+     */
+    private fun startHeadSensors() {
+        sm.unregisterListener(this)
+        digitalGyro?.stop()
+        val game = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        val rot = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        when {
+            !forceDigital && game != null -> {
+                sm.registerListener(this, game, SensorManager.SENSOR_DELAY_GAME)
+                headMode = "giroscópio"
+            }
+            !forceDigital && rot != null && sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null -> {
+                sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
+                headMode = "rotação do Android"
+            }
+            else -> {
+                val dg = digitalGyro ?: DigitalGyro(sm) { applyHeadMatrix(it) }.also { digitalGyro = it }
+                if (dg.available) {
+                    dg.start()
+                    headMode = if (dg.hasCompass) "giroscópio DIGITAL (acel + bússola)"
+                    else "giroscópio DIGITAL (só inclinação: sem bússola)"
+                } else {
+                    headMode = "nenhum"
+                    toast("Este celular não tem acelerômetro: rastreio da cabeça indisponível.")
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ ciclo de vida
 
     override fun onResume() {
         super.onResume()
         glView.onResume()
-        sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)?.let {
-            sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
-        } ?: toast("Este celular não tem sensor de rotação (rastreio da cabeça indisponível).")
+        startHeadSensors()
         gamepad.start()
         ui.post(hudTick)
     }
@@ -861,6 +911,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         gamepad.stop()
         ui.removeCallbacks(hudTick)
         sm.unregisterListener(this)
+        digitalGyro?.stop()
         glView.onPause()
     }
 
