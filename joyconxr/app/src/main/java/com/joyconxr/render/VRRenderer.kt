@@ -1,5 +1,7 @@
 package com.joyconxr.render
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -35,6 +37,30 @@ class VRRenderer : GLSurfaceView.Renderer {
     val right = VirtualController3D(JoyConSide.RIGHT)
 
     val game = SaberGame()
+
+    // ---- modo online / passthrough
+    @Volatile var online: com.joyconxr.net.OnlineSession? = null
+    @Volatile var passthroughOn = false
+    @Volatile var passFovDeg = 65f
+    private var avatars: AvatarRenderer? = null
+    private val passLock = Any()
+    private var passBmp: Bitmap? = null
+    private var passDirty = false
+    private var passTex = 0
+    private var passAspect = 4f / 3f
+
+    /** Chamado pela thread de análise da câmera: copia o quadro para mostrar ao fundo. */
+    fun submitCameraFrame(src: Bitmap) {
+        synchronized(passLock) {
+            var b = passBmp
+            if (b == null || b.width != src.width || b.height != src.height) {
+                b = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+                passBmp = b
+            }
+            Canvas(b).drawBitmap(src, 0f, 0f, null)
+            passDirty = true
+        }
+    }
     private var lastFrameNs = 0L
 
     private val gl = GlDraw()
@@ -61,6 +87,9 @@ class VRRenderer : GLSurfaceView.Renderer {
         gl.init()
         dockR.init()
         game.initGl(gl)
+        avatars = AvatarRenderer(gl)
+        passTex = 0
+        passDirty = true
     }
 
     override fun onSurfaceChanged(unused: GL10?, w: Int, h: Int) {
@@ -90,6 +119,26 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         Matrix.transposeM(headInv, 0, head, 0)
 
+        online?.let { sess ->
+            val lv = poses?.first?.let { it.positionValid || it.orientationValid } == true
+            val rv = poses?.second?.let { it.positionValid || it.orientationValid } == true
+            sess.publish(head, modelL, lv, modelR, rv)
+            avatars?.update(sess, frameDt)
+        }
+        val showPass = passthroughOn && (stereo || firstPerson)
+        if (showPass) {
+            synchronized(passLock) {
+                val b = passBmp
+                if (passDirty && b != null) {
+                    if (passTex == 0) passTex = gl.createTexture()
+                    gl.uploadTexture(passTex, b)
+                    passAspect = b.width.toFloat() / b.height
+                    passDirty = false
+                }
+            }
+        }
+        passActive = showPass && passTex != 0
+
         if (stereo) {
             val halfW = width / 2
             val aspect = halfW.toFloat() / height
@@ -116,16 +165,38 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
     }
 
+    private var passActive = false
+    private val passModel = FloatArray(16)
+
+    private fun drawPassthrough() {
+        // fixa na cabeça (só a projeção), a 3 m; tamanho = campo de visão da câmera
+        val d = 3f
+        val w = 2f * d * Math.tan(Math.toRadians(passFovDeg / 2.0)).toFloat()
+        Matrix.setIdentityM(passModel, 0)
+        Matrix.translateM(passModel, 0, 0f, 0f, -d)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        gl.texturedQuad(proj, passModel, w, w / passAspect, passTex, 1f)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+    }
+
     private fun drawScene(head: FloatArray, drawHead: Boolean) {
+        if (passActive) drawPassthrough()
+        if (passActive) { drawSceneBody(head, drawHead, false); return }
+        drawSceneBody(head, drawHead, true)
+    }
+
+    private fun drawSceneBody(head: FloatArray, drawHead: Boolean, grid: Boolean) {
         // grade do chão
-        gl.lines(vp, identity, gridPts, gridPts.size, 0.25f, 0.30f, 0.38f, 1f, 1f)
+        if (grid) gl.lines(vp, identity, gridPts, gridPts.size, 0.25f, 0.30f, 0.38f, 1f, 1f)
 
         // eixos X (vermelho), Y (verde), Z (azul) à frente, no chão
-        Matrix.setIdentityM(model, 0)
-        Matrix.translateM(model, 0, 0f, FLOOR_Y, -1.5f)
-        axisLine(0.5f, 0f, 0f, 1f, 0.2f, 0.2f)
-        axisLine(0f, 0.5f, 0f, 0.2f, 1f, 0.2f)
-        axisLine(0f, 0f, 0.5f, 0.3f, 0.5f, 1f)
+        if (grid) {
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, 0f, FLOOR_Y, -1.5f)
+            axisLine(0.5f, 0f, 0f, 1f, 0.2f, 0.2f)
+            axisLine(0f, 0.5f, 0f, 0.2f, 1f, 0.2f)
+            axisLine(0f, 0f, 0.5f, 0.3f, 0.5f, 1f)
+        }
 
         if (drawHead) {
             System.arraycopy(head, 0, model, 0, 16)
@@ -136,6 +207,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
 
         game.drawWorld(gl, vp)
+        if (online != null) avatars?.draw(vp)
         drawHand(left)
         drawHand(right)
         dock?.let { dockR.draw(vp, it) }

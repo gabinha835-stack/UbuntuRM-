@@ -1,0 +1,189 @@
+package com.joyconxr.render
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.opengl.GLES20
+import android.opengl.Matrix
+import com.joyconxr.net.OnlineSession
+import com.joyconxr.net.RemotePeer
+
+/**
+ * Desenha os jogadores remotos como avatares de blocos. O mundo DELES é girado 180° em Y e
+ * colocado [DIST] m à nossa frente: o -Z deles (para onde olham) aponta para nós, e a direita
+ * deles vira a nossa esquerda, como numa conversa cara a cara.
+ */
+class AvatarRenderer(private val gl: GlDraw) {
+
+    private class View(val peer: RemotePeer) {
+        val head = FloatArray(16); val l = FloatArray(16); val r = FloatArray(16)
+        var init = false
+        var lastSeq = -1
+        var tex = 0
+        var bmp: Bitmap? = null
+        var texName = ""
+        var texColor = 0
+        var lastLv = false; var lastRv = false
+    }
+
+    private val views = HashMap<String, View>()
+    private val world = FloatArray(16)
+    private val m = FloatArray(16)
+    private val m2 = FloatArray(16)
+    private val m3 = FloatArray(16)
+    private val pts = FloatArray(6)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dist = 1.8f
+
+    init {
+        Matrix.setIdentityM(world, 0)
+        Matrix.translateM(world, 0, 0f, 0f, -dist)
+        Matrix.rotateM(world, 0, 180f, 0f, 1f, 0f)
+    }
+
+    private fun smooth(dst: FloatArray, src: FloatArray, a: Float) {
+        for (i in 0 until 16) dst[i] += (src[i] - dst[i]) * a
+    }
+
+    fun update(session: OnlineSession, dt: Float) {
+        session.expire()
+        val a = (1f - Math.exp(-dt * 18.0).toFloat()).coerceIn(0.05f, 1f)
+        val it = views.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (!session.peers.containsKey(e.key)) {
+                if (e.value.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(e.value.tex), 0)
+                it.remove()
+            }
+        }
+        for ((id, p) in session.peers) {
+            val v = views.getOrPut(id) { View(p) }
+            if (v.lastSeq == p.seq) continue
+            v.lastSeq = p.seq
+            if (!v.init) {
+                System.arraycopy(p.head, 0, v.head, 0, 16)
+                System.arraycopy(p.left, 0, v.l, 0, 16)
+                System.arraycopy(p.right, 0, v.r, 0, 16)
+                v.init = true
+            }
+            // o alvo muda ~15x/s; o suavizado alcança entre pacotes
+            v.lastLv = p.leftValid; v.lastRv = p.rightValid
+        }
+        for ((_, v) in views) {
+            if (!v.init) continue
+            smooth(v.head, v.peer.head, a)
+            smooth(v.l, v.peer.left, a)
+            smooth(v.r, v.peer.right, a)
+        }
+    }
+
+    fun draw(vp: FloatArray) {
+        for ((_, v) in views) if (v.init) drawOne(vp, v)
+    }
+
+    private fun drawOne(vp: FloatArray, v: View) {
+        val p = v.peer
+        val c = p.color
+        val cr = Color.red(c) / 255f; val cg = Color.green(c) / 255f; val cb = Color.blue(c) / 255f
+
+        // cabeça no mundo do espectador
+        Matrix.multiplyMM(m, 0, world, 0, v.head, 0)
+        // posição da cabeça: a matriz recebida só tem rotação; a cabeça fica na origem do mundo remoto
+        val hx = m[12]; val hy = m[13]; val hz = m[14]
+        val wide = if (p.shape == 2) 1.25f else 1f
+        gl.box(vp, m, 0.20f * wide, 0.23f, 0.21f, cr, cg, cb, 1f)
+        // viseira / olhos na frente (-Z da cabeça)
+        Matrix.translateM(m2, 0, m, 0, 0f, 0.02f, -0.106f)
+        gl.box(vp, m2, 0.16f * wide, 0.07f, 0.01f, 0.05f, 0.07f, 0.12f, 1f)
+        Matrix.translateM(m2, 0, m, 0, -0.04f * wide, 0.02f, -0.113f)
+        gl.box(vp, m2, 0.03f, 0.03f, 0.01f, 0.9f, 1f, 1f, 1f)
+        Matrix.translateM(m2, 0, m, 0, 0.04f * wide, 0.02f, -0.113f)
+        gl.box(vp, m2, 0.03f, 0.03f, 0.01f, 0.9f, 1f, 1f, 1f)
+        when (p.shape) {
+            0 -> { // robô: antena
+                Matrix.translateM(m2, 0, m, 0, 0f, 0.16f, 0f)
+                gl.box(vp, m2, 0.02f, 0.10f, 0.02f, 0.8f, 0.8f, 0.85f, 1f)
+                Matrix.translateM(m2, 0, m, 0, 0f, 0.22f, 0f)
+                gl.box(vp, m2, 0.05f, 0.05f, 0.05f, 1f, 0.3f, 0.3f, 1f)
+            }
+            1 -> { // gato: orelhas
+                Matrix.translateM(m2, 0, m, 0, -0.07f, 0.15f, 0f)
+                gl.box(vp, m2, 0.06f, 0.08f, 0.04f, cr * 0.8f, cg * 0.8f, cb * 0.8f, 1f)
+                Matrix.translateM(m2, 0, m, 0, 0.07f, 0.15f, 0f)
+                gl.box(vp, m2, 0.06f, 0.08f, 0.04f, cr * 0.8f, cg * 0.8f, cb * 0.8f, 1f)
+            }
+            else -> { // alien: olhos grandes laterais
+                Matrix.translateM(m2, 0, m, 0, -0.14f, 0.03f, -0.06f)
+                gl.box(vp, m2, 0.05f, 0.08f, 0.06f, 0.1f, 0.1f, 0.12f, 1f)
+                Matrix.translateM(m2, 0, m, 0, 0.14f, 0.03f, -0.06f)
+                gl.box(vp, m2, 0.05f, 0.08f, 0.06f, 0.1f, 0.1f, 0.12f, 1f)
+            }
+        }
+
+        // tronco: acompanha só o giro (yaw) da cabeça, para não tombar junto
+        val fx = -m[8]; val fz = -m[10]         // direção do olhar no mundo do espectador (-Z da cabeça)
+        val yawDeg = Math.toDegrees(Math.atan2(-fx.toDouble(), -fz.toDouble())).toFloat()
+        Matrix.setIdentityM(m3, 0)
+        Matrix.translateM(m3, 0, hx, hy - 0.42f, hz)
+        Matrix.rotateM(m3, 0, yawDeg, 0f, 1f, 0f)
+        gl.box(vp, m3, 0.36f, 0.48f, 0.18f, cr * 0.6f, cg * 0.6f, cb * 0.6f, 1f)
+
+        // mãos + braços
+        for (side in 0..1) {
+            val valid = if (side == 0) p.leftValid else p.rightValid
+            if (!valid) continue
+            val hm = if (side == 0) v.l else v.r
+            Matrix.multiplyMM(m, 0, world, 0, hm, 0)
+            val sx = if (side == 0) -0.22f else 0.22f
+            // ombro (no referencial do tronco)
+            Matrix.setIdentityM(m2, 0)
+            Matrix.translateM(m2, 0, hx, hy - 0.22f, hz)
+            Matrix.rotateM(m2, 0, yawDeg, 0f, 1f, 0f)
+            val shx = m2[12] + m2[0] * sx; val shy = m2[13] + m2[1] * sx; val shz = m2[14] + m2[2] * sx
+            pts[0] = shx; pts[1] = shy; pts[2] = shz
+            pts[3] = m[12]; pts[4] = m[13]; pts[5] = m[14]
+            gl.lines(vp, IDENT, pts, 6, cr, cg, cb, 1f, 6f)
+            // "controle" na mão: corpo comprido + ponta clara
+            gl.box(vp, m, 0.05f, 0.04f, 0.14f, 0.2f, 0.2f, 0.24f, 1f)
+            Matrix.translateM(m2, 0, m, 0, 0f, 0f, -0.08f)
+            gl.box(vp, m2, 0.04f, 0.03f, 0.03f, cr, cg, cb, 1f)
+        }
+
+        // nome (billboard virado para quem olha, que está na origem)
+        ensureTag(v)
+        Matrix.setIdentityM(m3, 0)
+        Matrix.translateM(m3, 0, hx, hy + 0.38f, hz)
+        val face = Math.toDegrees(Math.atan2(-hx.toDouble(), -hz.toDouble())).toFloat()
+        Matrix.rotateM(m3, 0, face, 0f, 1f, 0f)
+        gl.texturedQuad(vp, m3, 0.5f, 0.125f, v.tex, 1f)
+    }
+
+    private fun ensureTag(v: View) {
+        val p = v.peer
+        if (v.tex == 0) v.tex = gl.createTexture()
+        if (v.bmp == null) v.bmp = Bitmap.createBitmap(256, 64, Bitmap.Config.ARGB_8888)
+        if (v.texName == p.name && v.texColor == p.color && v.texName.isNotEmpty()) return
+        val b = v.bmp!!
+        val cv = Canvas(b)
+        cv.drawColor(0x00000000, android.graphics.PorterDuff.Mode.CLEAR)
+        paint.color = 0xB0101828.toInt()
+        cv.drawRoundRect(0f, 0f, 256f, 64f, 20f, 20f, paint)
+        paint.color = p.color
+        paint.textSize = 34f
+        paint.isFakeBoldText = true
+        paint.textAlign = Paint.Align.CENTER
+        cv.drawText(p.name.take(14), 128f, 44f, paint)
+        gl.uploadTexture(v.tex, b)
+        v.texName = p.name; v.texColor = p.color
+    }
+
+    fun release() {
+        for ((_, v) in views) if (v.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(v.tex), 0)
+        views.clear()
+    }
+
+    companion object {
+        private val IDENT = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    }
+}

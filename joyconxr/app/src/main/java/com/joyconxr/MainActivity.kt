@@ -56,6 +56,9 @@ import com.joyconxr.dock.apps.PaintApp
 import com.joyconxr.dock.apps.PongApp
 import com.joyconxr.dock.apps.CfgItem
 import com.joyconxr.dock.apps.SaberApp
+import com.joyconxr.dock.apps.OnlineApp
+import com.joyconxr.net.OnlineConfig
+import com.joyconxr.net.OnlineSession
 import com.joyconxr.dock.apps.SettingsApp
 import com.joyconxr.bluetooth.JoyConTransport
 import com.joyconxr.render.ControllerModels
@@ -131,6 +134,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val pendingCapture = AtomicInteger(-1)
     private var frameCount = 0
     private var previewMat: Mat? = null
+    private val onlineSession = OnlineSession()
+    private val onlineCfg = OnlineConfig()
+    private var passMat: Mat? = null
+    private var passSrc: Bitmap? = null
     private var previewBmp: Bitmap? = null
     private var fovDeg = 65f
 
@@ -190,6 +197,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         prefs = getSharedPreferences("joyconxr", Context.MODE_PRIVATE)
         calib = CalibrationManager(prefs)
+        onlineCfg.room = prefs.getString("onlineRoom", "") ?: ""
+        onlineCfg.name = prefs.getString("onlineName", null)
+            ?: "Jogador ${10 + java.util.Random().nextInt(90)}".also { prefs.edit().putString("onlineName", it).apply() }
+        onlineCfg.colorIdx = prefs.getInt("onlineColor", 0)
+        onlineCfg.shape = prefs.getInt("onlineShape", 0)
+        onlineCfg.passthrough = prefs.getBoolean("onlinePass", true)
         btManager = BluetoothManager(this)
         source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
         forceDigital = prefs.getBoolean("forceDigital", false)
@@ -225,6 +238,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     renderer.game,
                     { bpm -> renderer.game.requestStart(bpm); dock?.visible = false },
                     { renderer.game.requestStop() }
+                ),
+                OnlineApp(
+                    onlineSession, onlineCfg,
+                    { startOnline() }, { stopOnline() },
+                    { saveOnlineCfg() }, { showNameDialog() }
                 ),
                 ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
                 BrowserApp(this, rootLayout),
@@ -650,7 +668,57 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (cm != camModel) camModel = cm
 
         frameCount++
+        if (renderer.passthroughOn && frameCount % 2 == 0) feedPassthrough(rgba)
         if (!renderer.stereo && frameCount % 5 == 0) updatePreview(rgba)
+    }
+
+    // ------------------------------------------------------------------ online
+
+    private fun saveOnlineCfg() {
+        prefs.edit().putString("onlineRoom", onlineCfg.room).putString("onlineName", onlineCfg.name)
+            .putInt("onlineColor", onlineCfg.colorIdx).putInt("onlineShape", onlineCfg.shape)
+            .putBoolean("onlinePass", onlineCfg.passthrough).apply()
+        if (onlineSession.state != OnlineSession.State.IDLE) renderer.passthroughOn = onlineCfg.passthrough
+    }
+
+    private fun startOnline() {
+        saveOnlineCfg()
+        renderer.passFovDeg = fovDeg
+        renderer.online = onlineSession
+        renderer.passthroughOn = onlineCfg.passthrough
+        onlineSession.start(onlineCfg)
+        if (onlineCfg.passthrough) startCamera()
+        toast("Conectando à sala ${onlineCfg.room}…")
+    }
+
+    private fun stopOnline() {
+        onlineSession.stop()
+        renderer.online = null
+        renderer.passthroughOn = false
+    }
+
+    private fun showNameDialog() = runOnUiThread {
+        val et = android.widget.EditText(this).apply {
+            setText(onlineCfg.name); setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(16))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Seu nome no avatar")
+            .setView(et)
+            .setPositiveButton("OK") { _, _ ->
+                val n = et.text.toString().trim()
+                if (n.isNotEmpty()) { onlineCfg.name = n; saveOnlineCfg() }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun feedPassthrough(rgba: Mat) {
+        val pm = passMat ?: Mat().also { passMat = it }
+        Imgproc.resize(rgba, pm, Size(480.0, 360.0), 0.0, 0.0, Imgproc.INTER_AREA)
+        val bmp = passSrc ?: Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888).also { passSrc = it }
+        Utils.matToBitmap(pm, bmp)
+        renderer.submitCameraFrame(bmp)
     }
 
     private fun updatePreview(rgba: Mat) {
@@ -945,5 +1013,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (openCvOk) { trackerL.release(); trackerR.release() }
         handTracker?.close()
         previewMat?.release()
+        passMat?.release()
+        onlineSession.stop()
     }
 }
