@@ -59,6 +59,7 @@ import com.joyconxr.dock.apps.SaberApp
 import com.joyconxr.dock.apps.OnlineApp
 import com.joyconxr.dock.apps.FriendsApp
 import com.joyconxr.net.FriendsManager
+import com.joyconxr.ui.TouchControls
 import com.joyconxr.net.OnlineConfig
 import com.joyconxr.net.OnlineSession
 import com.joyconxr.dock.apps.SettingsApp
@@ -140,6 +141,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var previewMat: Mat? = null
     private val onlineSession = OnlineSession()
     private lateinit var friends: FriendsManager
+    private var touchPad: TouchControls? = null
+    private var fullscreen = false
     private val onlineCfg = OnlineConfig()
     private var passMat: Mat? = null
     private var passSrc: Bitmap? = null
@@ -306,8 +309,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     stick = if (gamepad.stickRight() != Pair(0f, 0f)) gamepad.stickRight() else poses.second.stick
                 )
             ) else poses
-            lastPoses = merged
-            merged
+            val tp = touchPad
+            val withTouch = if (fullscreen && tp != null) Pair(
+                merged.first.copy(
+                    buttons = JoyConButtons(merged.first.buttons.raw or tp.maskLeft),
+                    stick = if (tp.stickLeft != Pair(0f, 0f)) tp.stickLeft else merged.first.stick
+                ),
+                merged.second.copy(
+                    buttons = JoyConButtons(merged.second.buttons.raw or tp.maskRight),
+                    stick = if (tp.stickRight != Pair(0f, 0f)) tp.stickRight else merged.second.stick
+                )
+            ) else merged
+            lastPoses = withTouch
+            withTouch
         }
 
         val needed = ArrayList<String>()
@@ -345,6 +359,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         root.addView(glView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        touchPad = TouchControls(this) { setFullscreen(false) }.also {
+            it.visibility = View.GONE
+            root.addView(it, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
 
         overlay = FrameLayout(this)
         hud = TextView(this).apply {
@@ -443,8 +461,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             b.text = "FUNDO: ${bgNames[n]}"
         }
         cfg("Tela", "1ª/3ª pessoa") { renderer.firstPerson = !renderer.firstPerson }
+        cfg("Tela", "TELA CHEIA") { setFullscreen(true) }
         cfg("Tela", "VR BOX") { setStereo(true) }
         btn("⚙ CONFIG") { dock?.postOpenApp("settings") }
+        btn("TELA CHEIA") { setFullscreen(true) }
         btn("VR BOX") { setStereo(true) }
 
         val scroll = HorizontalScrollView(this).apply {
@@ -458,7 +478,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(root)
     }
 
+    /** Tela cheia: esconde HUD e barra e mostra Joy-Cons na tela (botões e analógicos multitoque). */
+    private fun setFullscreen(on: Boolean) = runOnUiThread {
+        fullscreen = on
+        renderer.stereo = false
+        overlay.visibility = if (on) View.GONE else View.VISIBLE
+        touchPad?.let { it.visibility = if (on) View.VISIBLE else View.GONE; if (!on) it.releaseAll() }
+        if (on) {
+            toast("Tela cheia: botões na tela valem como Joy-Con. Toque em SAIR no topo para voltar.")
+        }
+    }
+
     private fun setStereo(on: Boolean) {
+        if (on && fullscreen) setFullscreen(false)
         renderer.stereo = on
         overlay.visibility = if (on) View.GONE else View.VISIBLE
         if (on) toast("Segure a tela por 1 s para sair do modo VR. Toque = clique no dock.")
