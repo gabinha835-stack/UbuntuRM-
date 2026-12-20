@@ -254,8 +254,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 ),
                 FriendsApp(friends, { showAddFriendDialog() }, { copyFriendCode() }),
                 OnlineApp(
-                    onlineSession, onlineCfg,
-                    { startOnline() }, { stopOnline() },
+                    false, onlineSession, onlineCfg,
+                    { startOnline(false) }, { stopOnline() },
+                    { saveOnlineCfg() }, { showNameDialog() }
+                ),
+                OnlineApp(
+                    true, onlineSession, onlineCfg,
+                    { startOnline(true) }, { stopOnline() },
                     { saveOnlineCfg() }, { showNameDialog() }
                 ),
                 ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
@@ -744,7 +749,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (onlineSession.state != OnlineSession.State.IDLE) applyOnlineMode()
     }
 
-    private fun startOnline() {
+    private fun startOnline(world: Boolean) {
+        if (onlineSession.state != OnlineSession.State.IDLE) stopOnline()
+        onlineCfg.world = world
         saveOnlineCfg()
         renderer.passFovDeg = fovDeg
         renderer.online = onlineSession
