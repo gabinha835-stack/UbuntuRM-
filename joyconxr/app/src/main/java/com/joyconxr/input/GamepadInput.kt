@@ -51,9 +51,18 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
     fun stickLeft(): Pair<Float, Float> = devs.values.map { it.stickL }.firstOrNull { it != Pair(0f, 0f) } ?: Pair(0f, 0f)
     fun stickRight(): Pair<Float, Float> = devs.values.map { it.stickR }.firstOrNull { it != Pair(0f, 0f) } ?: Pair(0f, 0f)
 
+    /** Último evento recebido e o que foi feito com ele (aparece no HUD para diagnóstico). */
+    @Volatile var lastEvent = "nenhum botão recebido ainda"
+        private set
+
+    private val nameHints = listOf("controller", "gamepad", "joy", "pad", "nintendo", "xbox", "playstation",
+        "dualshock", "dualsense", "8bitdo", "wireless")
+
     private fun isPad(d: InputDevice?): Boolean {
         if (d == null || d.isVirtual) return false
         if (isJoyCon(d.name)) return true
+        val nm = d.name.lowercase()
+        if (nameHints.any { nm.contains(it) } && d.id > 0) return true
         val s = d.sources
         return (s and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (s and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
@@ -114,11 +123,28 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
         return d
     }
 
+    /** Controle que o Android não marcou como gamepad mas mandou botão de gamepad: aceita mesmo assim. */
+    private fun forceDev(e: InputDevice): Dev {
+        val route = if (isJoyCon(e.name)) when (sideOfName(e.name)) { 0 -> 0; 1 -> 1; else -> 3 } else 2
+        return devs.getOrPut(e.id) { Dev(e.id, e.name, route) }.also {
+            connected = true
+            if (it.route == 0 || it.route >= 2) leftPresent = true
+            if (it.route == 1 || it.route >= 2) rightPresent = true
+        }
+    }
+
     /** Retorna true se o evento foi consumido. */
     fun onKey(e: KeyEvent): Boolean {
-        val d = dev(e.device) ?: return false
+        val code = KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_")
+        val devName = e.device?.name ?: "?"
+        val dv = dev(e.device) ?: if (KeyEvent.isGamepadButton(e.keyCode) && e.device != null) forceDev(e.device) else null
+        if (dv == null) { lastEvent = "$devName: $code ignorado (não é controle)"; return false }
+        val d = dv
         val down = e.action == KeyEvent.ACTION_DOWN
-        val (mapSide, bit) = map(e.keyCode) ?: return false
+        val m = map(e.keyCode)
+        if (m == null) { lastEvent = "$devName: $code sem mapeamento"; return false }
+        lastEvent = "$devName: $code ${if (down) "↓" else "↑"}"
+        val (mapSide, bit) = m
         // Joy-Con de um lado só: tudo que ele manda vale para o lado dele
         val sides = when (d.route) {
             0 -> intArrayOf(0)
@@ -153,9 +179,22 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
         // gatilhos analógicos (PS4/Xbox muitas vezes só mandam eixo)
         val lt = maxOf(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f
         val rt = maxOf(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f
-        if (d.route == 2) {
-            d.maskL = if (lt) d.maskL or JoyConButtons.ZL else d.maskL and JoyConButtons.ZL.inv()
-            d.maskR = if (rt) d.maskR or JoyConButtons.ZR else d.maskR and JoyConButtons.ZR.inv()
+        if (lt || rt || e.getAxisValue(MotionEvent.AXIS_LTRIGGER) != 0f || e.getAxisValue(MotionEvent.AXIS_RTRIGGER) != 0f) {
+            lastEvent = "${e.device?.name}: gatilho analógico L=${"%.1f".format(e.getAxisValue(MotionEvent.AXIS_LTRIGGER))} R=${"%.1f".format(e.getAxisValue(MotionEvent.AXIS_RTRIGGER))}"
+        }
+        val zl = JoyConButtons.ZL; val zr = JoyConButtons.ZR
+        when (d.route) {
+            2 -> {
+                d.maskL = if (lt) d.maskL or zl else d.maskL and zl.inv()
+                d.maskR = if (rt) d.maskR or zr else d.maskR and zr.inv()
+            }
+            0 -> if (lt || rt) d.maskL = d.maskL or zl else d.maskL = d.maskL and zl.inv()
+            1 -> if (lt || rt) d.maskR = d.maskR or zr else d.maskR = d.maskR and zr.inv()
+            else -> {
+                val any = lt || rt
+                d.maskL = if (any) d.maskL or zl else d.maskL and zl.inv()
+                d.maskR = if (any) d.maskR or zr else d.maskR and zr.inv()
+            }
         }
         // direcional como eixo hat
         val hx = e.getAxisValue(MotionEvent.AXIS_HAT_X)
@@ -187,6 +226,17 @@ class GamepadInput(context: Context) : InputManager.InputDeviceListener {
         KeyEvent.KEYCODE_BUTTON_L2 -> 0 to JoyConButtons.ZL
         KeyEvent.KEYCODE_BUTTON_THUMBL -> 0 to JoyConButtons.L_STICK
         KeyEvent.KEYCODE_BUTTON_SELECT -> 0 to JoyConButtons.MINUS
+        KeyEvent.KEYCODE_BUTTON_C -> 1 to JoyConButtons.A
+        KeyEvent.KEYCODE_BUTTON_Z -> 1 to JoyConButtons.X
+        KeyEvent.KEYCODE_BUTTON_MODE -> 1 to JoyConButtons.PLUS
+        KeyEvent.KEYCODE_BUTTON_1 -> 1 to JoyConButtons.A
+        KeyEvent.KEYCODE_BUTTON_2 -> 1 to JoyConButtons.B
+        KeyEvent.KEYCODE_BUTTON_3 -> 1 to JoyConButtons.X
+        KeyEvent.KEYCODE_BUTTON_4 -> 1 to JoyConButtons.Y
+        KeyEvent.KEYCODE_BUTTON_5 -> 0 to JoyConButtons.L
+        KeyEvent.KEYCODE_BUTTON_6 -> 1 to JoyConButtons.R
+        KeyEvent.KEYCODE_BUTTON_7 -> 0 to JoyConButtons.ZL
+        KeyEvent.KEYCODE_BUTTON_8 -> 1 to JoyConButtons.ZR
         KeyEvent.KEYCODE_DPAD_UP -> 0 to JoyConButtons.UP
         KeyEvent.KEYCODE_DPAD_DOWN -> 0 to JoyConButtons.DOWN
         KeyEvent.KEYCODE_DPAD_LEFT -> 0 to JoyConButtons.LEFT

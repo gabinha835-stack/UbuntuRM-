@@ -941,6 +941,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sb.append("Entrada Android: ESQ ").append(if (gamepad.leftPresent) "ok" else "—")
             .append(" | DIR ").append(if (gamepad.rightPresent) "ok" else "—")
             .append("  (").append(gamepad.summary).append(")\n")
+        sb.append("Último botão: ").append(gamepad.lastEvent).append("\n")
         if (!openCvOk) sb.append("OpenCV indisponível: sem color tracking.\n")
         if (poses != null) {
             sb.append(handLine("ESQ", poses.first, sensorL))
