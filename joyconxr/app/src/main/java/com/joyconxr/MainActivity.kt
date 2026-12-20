@@ -117,6 +117,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var cameraSource: CameraFrameSource? = null
     private var openCvOk = false
     private val cfgItems = ArrayList<CfgItem>()
+    @Volatile private var colorEnabled = true
     private var handTracker: HandTrackingEngine? = null
     @Volatile private var handBlobL: TrackedBlob? = null
     @Volatile private var handBlobR: TrackedBlob? = null
