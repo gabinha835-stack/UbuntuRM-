@@ -129,6 +129,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.10f))
     @Volatile private var camModel: CameraModel? = null
     @Volatile private var blobL: TrackedBlob? = null
+    @Volatile private var lastFrameMs = 0L
+    private var lastCamRestartMs = 0L
     @Volatile private var blobR: TrackedBlob? = null
     @Volatile private var lastPoses: Pair<HandPose, HandPose>? = null
     private val pendingCapture = AtomicInteger(-1)
@@ -177,6 +179,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val ui = Handler(Looper.getMainLooper())
     private val hudTick = object : Runnable {
         override fun run() {
+            watchCamera()
             updateHud()
             ui.postDelayed(this, 100)
         }
@@ -272,9 +275,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         renderer.poseProvider = {
             camModel?.let { if (it != engine.camera) engine.camera = it }
+            val nowMs = SystemClock.uptimeMillis()
+            // sem quadro novo há 0,4 s: a última posição da câmera está velha, não use
+            val camFresh = nowMs - lastFrameMs < 400L
             val raw = engine.update(
-                SystemClock.uptimeMillis(), sensorL?.state, sensorR?.state,
-                blobL ?: handBlobL, blobR ?: handBlobR
+                nowMs, sensorL?.state, sensorR?.state,
+                if (camFresh) blobL ?: handBlobL else null,
+                if (camFresh) blobR ?: handBlobR else null
             )
             val poses = raw
             val merged = if (gamepad.connected) Pair(
@@ -627,6 +634,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // ------------------------------------------------------------------ câmera
 
+    /** A câmera às vezes para de entregar quadros depois de um tempo (calor, outro app, erro do driver): reinicia. */
+    private fun watchCamera() {
+        val cs = cameraSource ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastFrameMs < 2500L || now - lastCamRestartMs < 6000L) return
+        lastCamRestartMs = now
+        try { cs.stop() } catch (_: Exception) {}
+        cameraSource = null
+        lastFrameMs = now
+        startCamera()
+        toast("Câmera parou de enviar imagem; reiniciada.")
+    }
+
     private fun startCamera() {
         if (!openCvOk) { toast("OpenCV não inicializou."); return }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -634,10 +654,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             return
         }
         if (cameraSource != null) return
+        lastFrameMs = SystemClock.uptimeMillis()
         cameraSource = CameraFrameSource(this, this, ::onFrame).also { it.start() }
     }
 
     private fun onFrame(rgba: Mat) {
+        lastFrameMs = SystemClock.uptimeMillis()
         val cap = pendingCapture.getAndSet(-1)
         if (cap >= 0) {
             val side = cap % 2
@@ -659,8 +681,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         if (colorEnabled) {
-            blobL = trackerL.process(rgba)
-            blobR = trackerR.process(rgba)
+            try {
+                blobL = trackerL.process(rgba)
+                blobR = trackerR.process(rgba)
+            } catch (e: Exception) {
+                blobL = null; blobR = null
+                trackerL.clearBackground(); trackerR.clearBackground()
+            }
         } else { blobL = null; blobR = null }
         // cores parecidas (ex.: menta e azul-céu): os dois rastreadores podem travar no mesmo Joy-Con
         val bl = blobL; val br = blobR
@@ -1019,6 +1046,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         glView.onResume()
+        lastFrameMs = SystemClock.uptimeMillis()
         startHeadSensors()
         gamepad.start()
         ui.post(hudTick)
