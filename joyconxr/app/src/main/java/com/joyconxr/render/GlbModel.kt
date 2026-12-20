@@ -164,12 +164,14 @@ class GlbModel private constructor(
     }
 }
 
-/** Modelos de controle disponíveis no menu "Modelos". [assetPath] null = Joy-Con padrão feito de caixas. */
+/** Modelos de controle disponíveis no menu "Modelos". [assetPath] null = Joy-Con feito de caixas (reserva). */
 object ControllerModels {
     class Entry(val name: String, val assetPath: String?)
 
     val entries: List<Entry> = listOf(
-        Entry("Joy-Con (padrão)", null),
-        Entry("Controle VR (GLB)", "models/game_controller.glb")
+        Entry("Controle (padrão)", "models/game_controller.glb"),
+        Entry("Joy-Con de caixas", null)
     )
+    /** Índice do modelo de caixas, usado se o GLB falhar ao carregar. */
+    const val BOX_INDEX = 1
 }

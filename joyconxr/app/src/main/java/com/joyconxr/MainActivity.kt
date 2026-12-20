@@ -824,13 +824,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     fun applyModel(side: Int, index: Int) {
         val sides = if (side == 2) intArrayOf(0, 1) else intArrayOf(side)
         for (sd in sides) modelIdx[sd] = index
-        prefs.edit().putInt("modelL", modelIdx[0]).putInt("modelR", modelIdx[1]).apply()
+        prefs.edit().putInt("modelL2", modelIdx[0]).putInt("modelR2", modelIdx[1]).apply()
         for (sd in sides) loadModelInto(sd, index)
     }
 
     private fun applyStoredModels() {
-        modelIdx[0] = prefs.getInt("modelL", 0)
-        modelIdx[1] = prefs.getInt("modelR", 0)
+        modelIdx[0] = prefs.getInt("modelL2", 0)
+        modelIdx[1] = prefs.getInt("modelR2", 0)
         for (sd in 0..1) loadModelInto(sd, modelIdx[sd])
     }
 
@@ -846,7 +846,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 }
                 controllerFor(side).model = m
             } catch (e: Exception) {
-                modelIdx[side] = 0
+                modelIdx[side] = ControllerModels.BOX_INDEX
                 controllerFor(side).model = null
                 toast("Não consegui carregar o modelo: ${e.message}")
             }
