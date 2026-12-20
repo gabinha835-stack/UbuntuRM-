@@ -206,6 +206,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         prefs = getSharedPreferences("joyconxr", Context.MODE_PRIVATE)
         calib = CalibrationManager(prefs)
+        renderer.selfConfig = onlineCfg
         friends = FriendsManager(prefs, { onlineCfg.name }, { activityText() })
         friends.onEvent = { toast(it) }
         onlineCfg.room = prefs.getString("onlineRoom", "") ?: ""
@@ -264,7 +265,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 OnlineApp(
                     true, onlineSession, onlineCfg,
                     { startOnline(true) }, { stopOnline() },
-                    { saveOnlineCfg() }, { showNameDialog() }
+                    { saveOnlineCfg() }, { showNameDialog() },
+                    { toggleSolo() }, { renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE }
                 ),
                 ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
                 BrowserApp(this, rootLayout),
@@ -794,6 +796,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun activityText(): String = when {
         renderer.game.active -> "Jogando Beat Saber"
+        renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE -> "Explorando o mundo VR"
         onlineSession.state == OnlineSession.State.ONLINE && onlineCfg.world -> "No mundo VR (${onlineSession.peers.size + 1} na sala)"
         onlineSession.state == OnlineSession.State.ONLINE -> "Em realidade mista"
         else -> "Usando o Dayly"
@@ -825,6 +828,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun applyOnlineMode() {
         renderer.worldMode = onlineCfg.world
         setBackground(if (!onlineCfg.world && onlineCfg.passthrough) 2 else prefs.getInt("bgMode", 1), persist = false)
+    }
+
+    /** Mundo VR sem sala: explora sozinho (e se vê no espelho). */
+    private fun toggleSolo() {
+        if (renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE) {
+            renderer.worldMode = false
+            setBackground(prefs.getInt("bgMode", 1), persist = false)
+            return
+        }
+        if (onlineSession.state != OnlineSession.State.IDLE) stopOnline()
+        renderer.online = null
+        renderer.worldMode = true
+        renderer.rigX = 0f; renderer.rigZ = -3.5f; renderer.rigYaw = 0f   // de frente para o espelho
+        setBackground(prefs.getInt("bgMode", 1), persist = false)
+        toast("Mundo VR sem sala. Ande até o espelho (à frente).")
     }
 
     private fun stopOnline() {

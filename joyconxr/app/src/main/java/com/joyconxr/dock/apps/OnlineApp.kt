@@ -16,7 +16,9 @@ class OnlineApp(
     private val onConnect: () -> Unit,
     private val onDisconnect: () -> Unit,
     private val onChanged: () -> Unit,
-    private val onRename: () -> Unit
+    private val onRename: () -> Unit,
+    private val onSolo: () -> Unit = {},
+    private val soloActive: () -> Boolean = { false }
 ) : PanelApp(
     if (world) "vrchat" else "online", if (world) "VR Chat" else "Online",
     if (world) 0xFF7C3AED.toInt() else 0xFF06B6D4.toInt(), if (world) "V" else "O"
@@ -40,7 +42,7 @@ class OnlineApp(
         23 -> out.set(40f, 400f, 280f, 472f)
         else -> out.set(300f, 400f, 540f, 472f)
     }
-    private val btnIds get() = if (world) intArrayOf(20, 21, 22, 24) else intArrayOf(20, 21, 22, 23, 24)
+    private val btnIds get() = intArrayOf(20, 21, 22, 23, 24)
 
     private fun hit(x: Float, y: Float): Int {
         for (i in 0..11) { keyRect(i, r); if (r.contains(x, y)) return i }
@@ -54,7 +56,7 @@ class OnlineApp(
         p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 44f
         c.drawText(if (world) "VR CHAT" else "ONLINE (realidade mista)", 40f, 64f, p)
         p.isFakeBoldText = false; p.textSize = 22f; p.color = 0xFFB8C4E0.toInt()
-        c.drawText(if (world) "Mundo virtual compartilhado: mesmo código de 6 dígitos que o amigo." else "Mesmo código de 6 dígitos: cada um vê o outro na sua própria casa.", 40f, 98f, p)
+        c.drawText(if (world) "Código igual ao do amigo, ou SEM SALA para explorar. Analógico anda; dir. ou L/R giram." else "Mesmo código de 6 dígitos: cada um vê o outro na sua própria casa.", 40f, 98f, p)
 
         // código
         p.color = 0xFF111A33.toInt(); r.set(40f, 120f, 540f, 200f); c.drawRoundRect(r, 14f, 14f, p)
@@ -69,11 +71,7 @@ class OnlineApp(
         btn(c, 21, "COR", OnlineConfig.COLORS[cfg.colorIdx], 34f, dark = true)
         btn(c, 22, "AVATAR: ${OnlineConfig.SHAPES[cfg.shape]}", 0xFF1E293B.toInt(), 30f)
         if (!world) btn(c, 23, "CÂMERA: ${if (cfg.passthrough) "SIM" else "NÃO"}", 0xFF1E293B.toInt(), 30f)
-        else {
-            p.color = 0xFFB8C4E0.toInt(); p.textSize = 21f; p.textAlign = Paint.Align.LEFT
-            c.drawText("Analógico esq.: andar", 48f, 428f, p)
-            c.drawText("Analógico dir. ou L/R: girar", 48f, 458f, p)
-        }
+        else btn(c, 23, if (soloActive()) "SAIR DO MUNDO" else "SEM SALA", if (soloActive()) 0xFFB91C1C.toInt() else 0xFF7C3AED.toInt(), 30f)
         btn(c, 24, "NOME: ${cfg.name.take(10)}", 0xFF1E293B.toInt(), 28f)
 
         for (i in 0..11) {
@@ -127,7 +125,7 @@ class OnlineApp(
                 else if (cfg.room.length == 6) onConnect()
             21 -> { cfg.colorIdx = (cfg.colorIdx + 1) % OnlineConfig.COLORS.size; onChanged() }
             22 -> { cfg.shape = (cfg.shape + 1) % OnlineConfig.SHAPES.size; onChanged() }
-            23 -> { cfg.passthrough = !cfg.passthrough; onChanged() }
+            23 -> if (world) onSolo() else { cfg.passthrough = !cfg.passthrough; onChanged() }
             24 -> onRename()
         }
     }

@@ -48,6 +48,7 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var rigZ = 0f
     @Volatile var rigYaw = 0f
     private var prevTurn = 0
+    private var mirrorOn = false
     private val worldM = FloatArray(16)
     private val vpW = FloatArray(16)
     private val worldGrid: FloatArray by lazy {
@@ -94,12 +95,43 @@ class VRRenderer : GLSurfaceView.Renderer {
         rigZ = (rigZ + (-lx * sn + lz * c) * speed).coerceIn(-18f, 18f)
     }
 
-    private fun drawWorldProps(w: FloatArray) {
+    /** Meu avatar, usado pelo espelho (configuração de cor/forma/nome). */
+    @Volatile var selfConfig: com.joyconxr.net.OnlineConfig? = null
+    private val reflM = FloatArray(16)
+    private val vpRefl = FloatArray(16)
+
+    private fun drawMirrorWall(w: FloatArray) {
+        val z = MIRROR_Z; val f = FLOOR_Y
+        fun wall(cx: Float, cy: Float, bw: Float, bh: Float) {
+            Matrix.setIdentityM(model, 0); Matrix.translateM(model, 0, cx, cy, z - 0.15f)
+            gl.box(w, model, bw, bh, 0.3f, 0.16f, 0.12f, 0.26f, 1f)
+        }
+        wall(-4.3f, f + 2.25f, 5.4f, 4.7f)
+        wall(4.3f, f + 2.25f, 5.4f, 4.7f)
+        wall(0f, f + 3.575f, 3.2f, 2.05f)
+        wall(0f, f + 0.025f, 3.2f, 0.25f)
+        fun frame(cx: Float, cy: Float, bw: Float, bh: Float) {
+            Matrix.setIdentityM(model, 0); Matrix.translateM(model, 0, cx, cy, z + 0.03f)
+            gl.box(w, model, bw, bh, 0.06f, 0.95f, 0.72f, 0.22f, 1f)
+        }
+        frame(-1.64f, f + 1.35f, 0.08f, 2.56f); frame(1.64f, f + 1.35f, 0.08f, 2.56f)
+        frame(0f, f + 2.59f, 3.36f, 0.08f); frame(0f, f + 0.11f, 3.36f, 0.08f)
+    }
+
+    private fun drawMirrorGlass(w: FloatArray) {
+        Matrix.setIdentityM(model, 0); Matrix.translateM(model, 0, 0f, FLOOR_Y + 1.35f, MIRROR_Z + 0.005f)
+        gl.box(w, model, 3.2f, 2.4f, 0.004f, 0.55f, 0.75f, 1f, 0.10f)
+    }
+
+    private fun drawWorldProps(w: FloatArray, refl: Boolean = false) {
+        if (!refl) {
         // chão e grade
         Matrix.setIdentityM(model, 0)
         Matrix.translateM(model, 0, 0f, FLOOR_Y - 0.06f, 0f)
         gl.box(w, model, 44f, 0.1f, 44f, 0.07f, 0.11f, 0.17f, 1f)
         gl.lines(w, identity, worldGrid, worldGrid.size, 0.16f, 0.30f, 0.42f, 1f, 1f)
+        drawMirrorWall(w)
+        }
         // praça central
         Matrix.setIdentityM(model, 0)
         Matrix.translateM(model, 0, 0f, FLOOR_Y + 0.03f, 0f)
@@ -109,8 +141,10 @@ class VRRenderer : GLSurfaceView.Renderer {
         // colunas ao redor
         for (i in 0 until 12) {
             val a = i * (Math.PI * 2 / 12)
+            val pz = (Math.cos(a) * 15).toFloat()
+            if (refl && pz < MIRROR_Z + 0.6f) continue   // atrás do espelho: não é refletido
             Matrix.setIdentityM(model, 0)
-            Matrix.translateM(model, 0, (Math.sin(a) * 15).toFloat(), FLOOR_Y + 3.5f, (Math.cos(a) * 15).toFloat())
+            Matrix.translateM(model, 0, (Math.sin(a) * 15).toFloat(), FLOOR_Y + 3.5f, pz)
             val r = 0.5f + 0.5f * Math.sin(a).toFloat(); val g = 0.5f + 0.5f * Math.sin(a + 2.1).toFloat()
             val b = 0.5f + 0.5f * Math.sin(a + 4.2).toFloat()
             gl.box(w, model, 0.8f, 7f, 0.8f, 0.25f + r * 0.5f, 0.25f + g * 0.5f, 0.25f + b * 0.5f, 1f)
@@ -203,6 +237,11 @@ class VRRenderer : GLSurfaceView.Renderer {
         val frameDt = if (lastFrameNs == 0L) 0.016f else (nowNs - lastFrameNs) / 1e9f
         lastFrameNs = nowNs
         dockR.gameMode = game.active
+        if (worldMode) selfConfig?.let { cfg ->
+            val lv0 = poses?.first?.let { it.positionValid || it.orientationValid } == true
+            val rv0 = poses?.second?.let { it.positionValid || it.orientationValid } == true
+            avatars?.updateSelf(head, modelL, lv0, modelR, rv0, cfg, rigX, rigZ, rigYaw)
+        }
         if (worldMode && poses != null && d?.visible != true && !game.active) locomote(poses.first, poses.second, head, frameDt)
         game.update(frameDt, d?.visible == true, modelL, modelR)
         if (d != null && poses != null) {
@@ -317,6 +356,15 @@ class VRRenderer : GLSurfaceView.Renderer {
             Matrix.translateM(worldM, 0, -rigX, 0f, -rigZ)
             Matrix.multiplyMM(vpW, 0, vp, 0, worldM, 0)
             drawWorldProps(vpW)
+            // espelho: reflete a cena pelo plano z = MIRROR_Z (só vale vendo pela frente)
+            mirrorOn = rigZ > MIRROR_Z + 0.2f
+            if (mirrorOn) {
+                Matrix.setIdentityM(reflM, 0)
+                Matrix.translateM(reflM, 0, 0f, 0f, 2f * MIRROR_Z)
+                Matrix.scaleM(reflM, 0, 1f, 1f, -1f)
+                Matrix.multiplyMM(vpRefl, 0, vpW, 0, reflM, 0)
+                drawWorldProps(vpRefl, true)
+            }
         } else System.arraycopy(vp, 0, vpW, 0, 16)
         // grade do chão
         if (grid) gl.lines(vp, identity, gridPts, gridPts.size, 0.25f, 0.30f, 0.38f, 1f, 1f)
@@ -340,6 +388,10 @@ class VRRenderer : GLSurfaceView.Renderer {
 
         game.drawWorld(gl, vp)
         if (online != null) avatars?.draw(vpW, worldMode, if (worldMode) rigX else 0f, if (worldMode) rigZ else 0f)
+        if (worldMode && mirrorOn) {
+            avatars?.drawReflected(vpRefl, rigX, 2f * MIRROR_Z - rigZ, MIRROR_Z, online != null)
+            drawMirrorGlass(vpW)
+        }
         drawHand(left)
         drawHand(right)
         dock?.let { dockR.draw(vp, it) }
@@ -409,6 +461,8 @@ class VRRenderer : GLSurfaceView.Renderer {
 
     companion object {
         const val FLOOR_Y = -1.2f
+        /** Plano do espelho do mundo VR (parede em z = -8, voltada para +Z). */
+        const val MIRROR_Z = -8f
         const val IPD = 0.063f
 
         /** Rotação de -90° em torno de X: (x, y, z)_IMU -> (x, z, -y)_GL. */

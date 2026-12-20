@@ -86,12 +86,34 @@ class AvatarRenderer(private val gl: GlDraw) {
 
     private val wTmp = FloatArray(16)
 
+    // meu próprio avatar: só aparece refletido no espelho do mundo
+    private val selfPeer = RemotePeer("self")
+    private val selfView = View(selfPeer).also { it.init = true }
+
+    fun updateSelf(head: FloatArray, l: FloatArray, lv: Boolean, r: FloatArray, rv: Boolean,
+                   cfg: com.joyconxr.net.OnlineConfig, x: Float, z: Float, yaw: Float) {
+        selfPeer.name = cfg.name
+        selfPeer.color = com.joyconxr.net.OnlineConfig.COLORS[cfg.colorIdx.coerceIn(0, com.joyconxr.net.OnlineConfig.COLORS.lastIndex)]
+        selfPeer.shape = cfg.shape
+        selfPeer.leftValid = lv; selfPeer.rightValid = rv
+        System.arraycopy(head, 0, selfView.head, 0, 16)
+        System.arraycopy(l, 0, selfView.l, 0, 16)
+        System.arraycopy(r, 0, selfView.r, 0, 16)
+        selfView.sx = x; selfView.sz = z; selfView.syaw = yaw
+    }
+
+    /** Desenha o meu avatar (e, se [others], os remotos) no espaço refletido; ignora quem está atrás do plano do espelho. */
+    fun drawReflected(vp: FloatArray, vx: Float, vz: Float, planeZ: Float, others: Boolean) {
+        if (selfView.sz > planeZ + 0.2f) drawOne(vp, selfView, true, vx, vz, false)
+        if (others) for ((_, v) in views) if (v.init && v.sz > planeZ + 0.3f) drawOne(vp, v, true, vx, vz)
+    }
+
     /** [worldMode]: avatares ficam onde estão no mundo virtual; senão, na nossa frente (realidade mista). [vx],[vz]: onde estamos. */
     fun draw(vp: FloatArray, worldMode: Boolean, vx: Float, vz: Float) {
         for ((_, v) in views) if (v.init) drawOne(vp, v, worldMode, vx, vz)
     }
 
-    private fun drawOne(vp: FloatArray, v: View, worldMode: Boolean, vx: Float, vz: Float) {
+    private fun drawOne(vp: FloatArray, v: View, worldMode: Boolean, vx: Float, vz: Float, drawTag: Boolean = true) {
         if (worldMode) {
             Matrix.setIdentityM(wTmp, 0)
             Matrix.translateM(wTmp, 0, v.sx, 0f, v.sz)
@@ -174,6 +196,7 @@ class AvatarRenderer(private val gl: GlDraw) {
             gl.box(vp, m2, 0.04f, 0.03f, 0.03f, cr, cg, cb, 1f)
         }
 
+        if (!drawTag) return
         // nome (billboard virado para quem olha, que está na origem)
         ensureTag(v)
         Matrix.setIdentityM(m3, 0)
