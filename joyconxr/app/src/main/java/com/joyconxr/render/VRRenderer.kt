@@ -9,6 +9,7 @@ import com.joyconxr.bluetooth.JoyConSide
 import com.joyconxr.core.Quaternion
 import com.joyconxr.dock.Dock
 import com.joyconxr.tracking.Anchor
+import com.joyconxr.bluetooth.JoyConButtons
 import com.joyconxr.tracking.HandPose
 import com.joyconxr.tracking.PositionQuality
 import javax.microedition.khronos.egl.EGLConfig
@@ -41,6 +42,89 @@ class VRRenderer : GLSurfaceView.Renderer {
         set(v) { field = v; dockR.onPlusClick = v }
     var onMinusHold: (() -> Unit)? = null
         set(v) { field = v; dockR.onMinusHold = v }
+
+    // ---- mundo virtual (VR chat): andar com o analógico
+    @Volatile var rigX = 0f
+    @Volatile var rigZ = 0f
+    @Volatile var rigYaw = 0f
+    private var prevTurn = 0
+    private val worldM = FloatArray(16)
+    private val vpW = FloatArray(16)
+    private val worldGrid: FloatArray by lazy {
+        val pts = ArrayList<Float>()
+        for (i in -20..20) {
+            pts += listOf(i.toFloat(), FLOOR_Y + 0.003f, -20f, i.toFloat(), FLOOR_Y + 0.003f, 20f)
+            pts += listOf(-20f, FLOOR_Y + 0.003f, i.toFloat(), 20f, FLOOR_Y + 0.003f, i.toFloat())
+        }
+        pts.toFloatArray()
+    }
+    @Volatile var worldMode = false
+        set(v) {
+            if (v && !field) {   // ponto de partida diferente para cada jogador, olhando para a praça
+                val a = Math.abs((online?.myId ?: "x").hashCode() % 360).toFloat()
+                val rad = Math.toRadians(a.toDouble())
+                rigX = (3.5 * Math.sin(rad)).toFloat(); rigZ = (3.5 * Math.cos(rad)).toFloat(); rigYaw = a
+            }
+            field = v
+        }
+
+    private fun locomote(l: HandPose, r: HandPose, head: FloatArray, dt: Float) {
+        val sx = l.stick.first; val sy = l.stick.second
+        // Joy-Con avulso espelhado manda o mesmo analógico nos dois lados: só anda; gira com L/R
+        val mirrored = l.stick == r.stick
+        var turn = 0
+        if (!mirrored) { if (r.stick.first > 0.7f) turn = 1 else if (r.stick.first < -0.7f) turn = -1 }
+        if (l.buttons.pressed(JoyConButtons.L) || r.buttons.pressed(JoyConButtons.L)) turn = -1
+        if (l.buttons.pressed(JoyConButtons.R) || r.buttons.pressed(JoyConButtons.R)) turn = 1
+        if (turn != 0 && prevTurn == 0) rigYaw = (rigYaw - turn * 30f) % 360f   // 30° por toque (conforto)
+        prevTurn = turn
+
+        if (sx == 0f && sy == 0f) return
+        var fx = -head[8]; var fz = -head[10]
+        var rx = head[0]; var rz = head[2]
+        val fl = Math.hypot(fx.toDouble(), fz.toDouble()).toFloat().coerceAtLeast(1e-4f)
+        val rl = Math.hypot(rx.toDouble(), rz.toDouble()).toFloat().coerceAtLeast(1e-4f)
+        fx /= fl; fz /= fl; rx /= rl; rz /= rl
+        val lx = fx * sy + rx * sx
+        val lz = fz * sy + rz * sx
+        val th = Math.toRadians(rigYaw.toDouble())
+        val c = Math.cos(th).toFloat(); val sn = Math.sin(th).toFloat()
+        val speed = 2.2f * dt
+        rigX = (rigX + (lx * c + lz * sn) * speed).coerceIn(-18f, 18f)
+        rigZ = (rigZ + (-lx * sn + lz * c) * speed).coerceIn(-18f, 18f)
+    }
+
+    private fun drawWorldProps(w: FloatArray) {
+        // chão e grade
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, 0f, FLOOR_Y - 0.06f, 0f)
+        gl.box(w, model, 44f, 0.1f, 44f, 0.07f, 0.11f, 0.17f, 1f)
+        gl.lines(w, identity, worldGrid, worldGrid.size, 0.16f, 0.30f, 0.42f, 1f, 1f)
+        // praça central
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, 0f, FLOOR_Y + 0.03f, 0f)
+        gl.box(w, model, 7f, 0.06f, 7f, 0.16f, 0.30f, 0.46f, 1f)
+        Matrix.translateM(model, 0, 0f, 0.04f, 0f)
+        gl.box(w, model, 2.2f, 0.05f, 2.2f, 0.95f, 0.72f, 0.22f, 1f)
+        // colunas ao redor
+        for (i in 0 until 12) {
+            val a = i * (Math.PI * 2 / 12)
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, (Math.sin(a) * 15).toFloat(), FLOOR_Y + 3.5f, (Math.cos(a) * 15).toFloat())
+            val r = 0.5f + 0.5f * Math.sin(a).toFloat(); val g = 0.5f + 0.5f * Math.sin(a + 2.1).toFloat()
+            val b = 0.5f + 0.5f * Math.sin(a + 4.2).toFloat()
+            gl.box(w, model, 0.8f, 7f, 0.8f, 0.25f + r * 0.5f, 0.25f + g * 0.5f, 0.25f + b * 0.5f, 1f)
+        }
+        // cubos flutuantes girando
+        val t = (System.nanoTime() / 1_000_000_000.0)
+        for (i in 0 until 4) {
+            val a = i * (Math.PI / 2) + t * 0.2
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, (Math.sin(a) * 5).toFloat(), FLOOR_Y + 2.2f + 0.3f * Math.sin(t + i).toFloat(), (Math.cos(a) * 5).toFloat())
+            Matrix.rotateM(model, 0, (t * 40 + i * 30).toFloat(), 0.3f, 1f, 0.2f)
+            gl.box(w, model, 0.5f, 0.5f, 0.5f, 0.9f, 0.4f + 0.1f * i, 0.8f - 0.15f * i, 1f)
+        }
+    }
 
     // ---- modo online / passthrough
     @Volatile var online: com.joyconxr.net.OnlineSession? = null
@@ -103,7 +187,7 @@ class VRRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(unused: GL10?) {
-        GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
+        if (worldMode) GLES20.glClearColor(0.03f, 0.06f, 0.16f, 1f) else GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
         val poses = poseProvider?.invoke()
@@ -119,6 +203,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         val frameDt = if (lastFrameNs == 0L) 0.016f else (nowNs - lastFrameNs) / 1e9f
         lastFrameNs = nowNs
         dockR.gameMode = game.active
+        if (worldMode && poses != null && d?.visible != true && !game.active) locomote(poses.first, poses.second, head, frameDt)
         game.update(frameDt, d?.visible == true, modelL, modelR)
         if (d != null && poses != null) {
             dockR.update(d, poses.first, poses.second, head, modelL, modelR, left.muzzleZ, right.muzzleZ, tapDown)
@@ -128,10 +213,11 @@ class VRRenderer : GLSurfaceView.Renderer {
         online?.let { sess ->
             val lv = poses?.first?.let { it.positionValid || it.orientationValid } == true
             val rv = poses?.second?.let { it.positionValid || it.orientationValid } == true
+            sess.rigX = rigX; sess.rigZ = rigZ; sess.rigYaw = rigYaw; sess.worldMode = worldMode
             sess.publish(head, modelL, lv, modelR, rv)
             avatars?.update(sess, frameDt)
         }
-        val showPass = passthroughOn && (stereo || firstPerson)
+        val showPass = passthroughOn && (stereo || firstPerson) && !worldMode
         if (showPass) {
             synchronized(passLock) {
                 val b = passBmp
@@ -211,6 +297,10 @@ class VRRenderer : GLSurfaceView.Renderer {
             drawSceneBody(head, drawHead, false)
             return
         }
+        if (worldMode) {
+            drawSceneBody(head, drawHead, false)
+            return
+        }
         if (bgMode == 1 && envBitmap != null) {
             drawSky()
             drawSceneBody(head, drawHead, false)
@@ -220,6 +310,14 @@ class VRRenderer : GLSurfaceView.Renderer {
     }
 
     private fun drawSceneBody(head: FloatArray, drawHead: Boolean, grid: Boolean) {
+        if (worldMode) {
+            // o mundo é movido ao redor de nós: mãos e dock continuam presos à cabeça
+            Matrix.setIdentityM(worldM, 0)
+            Matrix.rotateM(worldM, 0, -rigYaw, 0f, 1f, 0f)
+            Matrix.translateM(worldM, 0, -rigX, 0f, -rigZ)
+            Matrix.multiplyMM(vpW, 0, vp, 0, worldM, 0)
+            drawWorldProps(vpW)
+        } else System.arraycopy(vp, 0, vpW, 0, 16)
         // grade do chão
         if (grid) gl.lines(vp, identity, gridPts, gridPts.size, 0.25f, 0.30f, 0.38f, 1f, 1f)
 
@@ -241,7 +339,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
 
         game.drawWorld(gl, vp)
-        if (online != null) avatars?.draw(vp)
+        if (online != null) avatars?.draw(vpW, worldMode, if (worldMode) rigX else 0f, if (worldMode) rigZ else 0f)
         drawHand(left)
         drawHand(right)
         dock?.let { dockR.draw(vp, it) }

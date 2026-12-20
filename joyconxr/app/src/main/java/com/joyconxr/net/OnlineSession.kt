@@ -19,6 +19,8 @@ class OnlineConfig {
     @Volatile var colorIdx = 0
     @Volatile var shape = 0
     @Volatile var passthrough = true
+    /** true = mundo virtual compartilhado (andar com o analógico); false = realidade mista. */
+    @Volatile var world = false
 
     companion object {
         val COLORS = intArrayOf(0xFF38BDF8.toInt(), 0xFFF472B6.toInt(), 0xFF4ADE80.toInt(),
@@ -34,6 +36,10 @@ class RemotePeer(val id: String) {
     @Volatile var shape = 0
     @Volatile var leftValid = false
     @Volatile var rightValid = false
+    @Volatile var wx = 0f
+    @Volatile var wz = 0f
+    @Volatile var wyaw = 0f
+    @Volatile var world = false
     val head = FloatArray(16)
     val left = FloatArray(16)
     val right = FloatArray(16)
@@ -64,6 +70,12 @@ class OnlineSession {
     @Volatile private var lastSendNs = 0L
     @Volatile private var sending = false
     private val rng = SecureRandom()
+
+    // posição do jogador no mundo virtual (preenchida pelo renderer)
+    @Volatile var rigX = 0f
+    @Volatile var rigZ = 0f
+    @Volatile var rigYaw = 0f
+    @Volatile var worldMode = false
 
     // dados do avatar local (lidos ao publicar)
     @Volatile var cfg: OnlineConfig = OnlineConfig()
@@ -125,16 +137,18 @@ class OnlineSession {
         sending = true
         val h = head.copyOf(); val l = left.copyOf(); val r = right.copyOf()
         val conf = cfg
+        val rx = rigX; val rz = rigZ; val ry = rigYaw; val wm = worldMode
         sendExec.execute {
             try {
                 val bo = ByteArrayOutputStream()
                 val d = DataOutputStream(bo)
-                d.writeByte(1)
+                d.writeByte(2)
                 d.writeUTF(conf.name.take(20))
                 d.writeInt(OnlineConfig.COLORS[conf.colorIdx.coerceIn(0, OnlineConfig.COLORS.lastIndex)])
                 d.writeByte(conf.shape)
                 d.writeByte((if (lv) 1 else 0) or (if (rv) 2 else 0))
                 for (m in arrayOf(h, l, r)) for (f in m) d.writeFloat(f)
+                d.writeFloat(rx); d.writeFloat(rz); d.writeFloat(ry); d.writeByte(if (wm) 1 else 0)
                 c.publish("$topicBase/$myId", encrypt(bo.toByteArray()))
             } catch (_: Exception) {
             } finally { sending = false }
@@ -147,7 +161,8 @@ class OnlineSession {
         val plain = try { decrypt(payload) } catch (_: Exception) { return }   // sala errada ou lixo
         try {
             val d = DataInputStream(ByteArrayInputStream(plain))
-            if (d.readUnsignedByte() != 1) return
+            val ver = d.readUnsignedByte()
+            if (ver != 1 && ver != 2) return
             val p = peers.getOrPut(id) { RemotePeer(id) }
             p.name = d.readUTF()
             p.color = d.readInt()
@@ -155,6 +170,11 @@ class OnlineSession {
             val fl = d.readUnsignedByte()
             val tmp = FloatArray(48) { d.readFloat() }
             for (v in tmp) if (v.isNaN() || v.isInfinite()) return
+            if (ver == 2) {
+                val x = d.readFloat(); val z = d.readFloat(); val yw = d.readFloat(); val wf = d.readUnsignedByte()
+                if (x.isNaN() || z.isNaN() || yw.isNaN() || kotlin.math.abs(x) > 1000f || kotlin.math.abs(z) > 1000f) return
+                p.wx = x; p.wz = z; p.wyaw = yw; p.world = wf == 1
+            }
             System.arraycopy(tmp, 0, p.head, 0, 16)
             System.arraycopy(tmp, 16, p.left, 0, 16)
             System.arraycopy(tmp, 32, p.right, 0, 16)

@@ -25,6 +25,7 @@ class AvatarRenderer(private val gl: GlDraw) {
         var texName = ""
         var texColor = 0
         var lastLv = false; var lastRv = false
+        var sx = 0f; var sz = 0f; var syaw = 0f
     }
 
     private val views = HashMap<String, View>()
@@ -65,6 +66,7 @@ class AvatarRenderer(private val gl: GlDraw) {
                 System.arraycopy(p.head, 0, v.head, 0, 16)
                 System.arraycopy(p.left, 0, v.l, 0, 16)
                 System.arraycopy(p.right, 0, v.r, 0, 16)
+                v.sx = p.wx; v.sz = p.wz; v.syaw = p.wyaw
                 v.init = true
             }
             // o alvo muda ~15x/s; o suavizado alcança entre pacotes
@@ -75,20 +77,32 @@ class AvatarRenderer(private val gl: GlDraw) {
             smooth(v.head, v.peer.head, a)
             smooth(v.l, v.peer.left, a)
             smooth(v.r, v.peer.right, a)
+            v.sx += (v.peer.wx - v.sx) * a
+            v.sz += (v.peer.wz - v.sz) * a
+            val dy = ((v.peer.wyaw - v.syaw + 540f) % 360f) - 180f
+            v.syaw += dy * a
         }
     }
 
-    fun draw(vp: FloatArray) {
-        for ((_, v) in views) if (v.init) drawOne(vp, v)
+    private val wTmp = FloatArray(16)
+
+    /** [worldMode]: avatares ficam onde estão no mundo virtual; senão, na nossa frente (realidade mista). [vx],[vz]: onde estamos. */
+    fun draw(vp: FloatArray, worldMode: Boolean, vx: Float, vz: Float) {
+        for ((_, v) in views) if (v.init) drawOne(vp, v, worldMode, vx, vz)
     }
 
-    private fun drawOne(vp: FloatArray, v: View) {
+    private fun drawOne(vp: FloatArray, v: View, worldMode: Boolean, vx: Float, vz: Float) {
+        if (worldMode) {
+            Matrix.setIdentityM(wTmp, 0)
+            Matrix.translateM(wTmp, 0, v.sx, 0f, v.sz)
+            Matrix.rotateM(wTmp, 0, v.syaw, 0f, 1f, 0f)
+        } else System.arraycopy(world, 0, wTmp, 0, 16)
         val p = v.peer
         val c = p.color
         val cr = Color.red(c) / 255f; val cg = Color.green(c) / 255f; val cb = Color.blue(c) / 255f
 
         // cabeça no mundo do espectador
-        Matrix.multiplyMM(m, 0, world, 0, v.head, 0)
+        Matrix.multiplyMM(m, 0, wTmp, 0, v.head, 0)
         // posição da cabeça: a matriz recebida só tem rotação; a cabeça fica na origem do mundo remoto
         val hx = m[12]; val hy = m[13]; val hz = m[14]
         val wide = if (p.shape == 2) 1.25f else 1f
@@ -128,13 +142,23 @@ class AvatarRenderer(private val gl: GlDraw) {
         Matrix.translateM(m3, 0, hx, hy - 0.42f, hz)
         Matrix.rotateM(m3, 0, yawDeg, 0f, 1f, 0f)
         gl.box(vp, m3, 0.36f, 0.48f, 0.18f, cr * 0.6f, cg * 0.6f, cb * 0.6f, 1f)
+        // pernas até o chão
+        val legTop = hy - 0.66f
+        val legH = (legTop - VRRenderer.FLOOR_Y).coerceAtLeast(0.1f)
+        for (side in intArrayOf(-1, 1)) {
+            Matrix.setIdentityM(m3, 0)
+            Matrix.translateM(m3, 0, hx, legTop - legH / 2f, hz)
+            Matrix.rotateM(m3, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.translateM(m3, 0, side * 0.09f, 0f, 0f)
+            gl.box(vp, m3, 0.13f, legH, 0.13f, cr * 0.45f, cg * 0.45f, cb * 0.45f, 1f)
+        }
 
         // mãos + braços
         for (side in 0..1) {
             val valid = if (side == 0) p.leftValid else p.rightValid
             if (!valid) continue
             val hm = if (side == 0) v.l else v.r
-            Matrix.multiplyMM(m, 0, world, 0, hm, 0)
+            Matrix.multiplyMM(m, 0, wTmp, 0, hm, 0)
             val sx = if (side == 0) -0.22f else 0.22f
             // ombro (no referencial do tronco)
             Matrix.setIdentityM(m2, 0)
@@ -154,7 +178,7 @@ class AvatarRenderer(private val gl: GlDraw) {
         ensureTag(v)
         Matrix.setIdentityM(m3, 0)
         Matrix.translateM(m3, 0, hx, hy + 0.38f, hz)
-        val face = Math.toDegrees(Math.atan2(-hx.toDouble(), -hz.toDouble())).toFloat()
+        val face = Math.toDegrees(Math.atan2(-(hx - vx).toDouble(), -(hz - vz).toDouble())).toFloat()
         Matrix.rotateM(m3, 0, face, 0f, 1f, 0f)
         gl.texturedQuad(vp, m3, 0.5f, 0.125f, v.tex, 1f)
     }

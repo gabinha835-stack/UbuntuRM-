@@ -206,6 +206,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         onlineCfg.colorIdx = prefs.getInt("onlineColor", 0)
         onlineCfg.shape = prefs.getInt("onlineShape", 0)
         onlineCfg.passthrough = prefs.getBoolean("onlinePass", true)
+        onlineCfg.world = prefs.getBoolean("onlineWorld", false)
         btManager = BluetoothManager(this)
         source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
         forceDigital = prefs.getBoolean("forceDigital", false)
@@ -733,22 +734,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun saveOnlineCfg() {
         prefs.edit().putString("onlineRoom", onlineCfg.room).putString("onlineName", onlineCfg.name)
             .putInt("onlineColor", onlineCfg.colorIdx).putInt("onlineShape", onlineCfg.shape)
-            .putBoolean("onlinePass", onlineCfg.passthrough).apply()
-        if (onlineSession.state != OnlineSession.State.IDLE)
-            setBackground(if (onlineCfg.passthrough) 2 else prefs.getInt("bgMode", 1), persist = false)
+            .putBoolean("onlinePass", onlineCfg.passthrough).putBoolean("onlineWorld", onlineCfg.world).apply()
+        if (onlineSession.state != OnlineSession.State.IDLE) applyOnlineMode()
     }
 
     private fun startOnline() {
         saveOnlineCfg()
         renderer.passFovDeg = fovDeg
         renderer.online = onlineSession
-        if (onlineCfg.passthrough) setBackground(2, persist = false)
+        applyOnlineMode()
         onlineSession.start(onlineCfg)
         toast("Conectando à sala ${onlineCfg.room}…")
     }
 
+    private fun applyOnlineMode() {
+        renderer.worldMode = onlineCfg.world
+        setBackground(if (!onlineCfg.world && onlineCfg.passthrough) 2 else prefs.getInt("bgMode", 1), persist = false)
+    }
+
     private fun stopOnline() {
         onlineSession.stop()
+        renderer.worldMode = false
         renderer.online = null
         setBackground(prefs.getInt("bgMode", 1), persist = false)
     }

@@ -34,9 +34,10 @@ class OnlineApp(
         21 -> out.set(40f, 312f, 280f, 384f)
         22 -> out.set(300f, 312f, 540f, 384f)
         23 -> out.set(40f, 400f, 280f, 472f)
+        25 -> out.set(580f, 468f, 970f, 534f)
         else -> out.set(300f, 400f, 540f, 472f)
     }
-    private val btnIds = intArrayOf(20, 21, 22, 23, 24)
+    private val btnIds = intArrayOf(20, 21, 22, 23, 24, 25)
 
     private fun hit(x: Float, y: Float): Int {
         for (i in 0..11) { keyRect(i, r); if (r.contains(x, y)) return i }
@@ -50,7 +51,7 @@ class OnlineApp(
         p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 44f
         c.drawText("MODO ONLINE (realidade mista)", 40f, 64f, p)
         p.isFakeBoldText = false; p.textSize = 22f; p.color = 0xFFB8C4E0.toInt()
-        c.drawText("Digite o mesmo código de 6 dígitos do amigo. Cada um vê o outro na sua própria casa.", 40f, 98f, p)
+        c.drawText("Mesmo código de 6 dígitos que o amigo. Mundo VR: ande com o analógico (L/R giram).", 40f, 98f, p)
 
         // código
         p.color = 0xFF111A33.toInt(); r.set(40f, 120f, 540f, 200f); c.drawRoundRect(r, 14f, 14f, p)
@@ -64,6 +65,7 @@ class OnlineApp(
         btn(c, 21, "COR", OnlineConfig.COLORS[cfg.colorIdx], 34f, dark = true)
         btn(c, 22, "AVATAR: ${OnlineConfig.SHAPES[cfg.shape]}", 0xFF1E293B.toInt(), 30f)
         btn(c, 23, "CÂMERA: ${if (cfg.passthrough) "SIM" else "NÃO"}", 0xFF1E293B.toInt(), 30f)
+        btn(c, 25, if (cfg.world) "MODO: MUNDO VR" else "MODO: REALIDADE MISTA", if (cfg.world) 0xFF7C3AED.toInt() else 0xFF0E7490.toInt(), 26f)
         btn(c, 24, "NOME: ${cfg.name.take(10)}", 0xFF1E293B.toInt(), 28f)
 
         for (i in 0..11) {
@@ -116,6 +118,7 @@ class OnlineApp(
             22 -> { cfg.shape = (cfg.shape + 1) % OnlineConfig.SHAPES.size; onChanged() }
             23 -> { cfg.passthrough = !cfg.passthrough; onChanged() }
             24 -> onRename()
+            25 -> { cfg.world = !cfg.world; onChanged() }
         }
     }
 }
