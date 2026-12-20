@@ -11,7 +11,7 @@ Prepara um GLB com compressão Draco para uso no JoyconXR:
 Mapeamento usado (modelo "game_controller": cabo ao longo de Y, botões para +Z, anel no topo):
     local = (x, z, -y) * escala     -> cabo vira o eixo Z, anel fica na frente (-Z), botões para cima (+Y)
 
-Uso:  python3 -I prepare_controller_glb.py entrada.glb saida.glb [triangulos] [comprimento_em_metros]
+Uso:  python3 -I prepare_controller_glb.py entrada.glb saida.glb [triangulos] [comprimento_em_metros] [passos_de_suavizacao]
 Requer: numpy, DracoPy, fast-simplification
 """
 import json
@@ -48,6 +48,21 @@ def vertex_normals(v, f):
     return (n / ln).astype(np.float32)
 
 
+def taubin_smooth(v, f, iters, lam=0.5, mu=-0.53):
+    """Suaviza ondulações da decimação sem encolher a malha (filtro de Taubin)."""
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    e = np.concatenate([e, e[:, ::-1]])
+    deg = np.bincount(e[:, 0], minlength=len(v)).astype(np.float32)
+    deg[deg == 0] = 1
+    v = v.copy()
+    for _ in range(iters):
+        for k in (lam, mu):
+            acc = np.zeros_like(v)
+            np.add.at(acc, e[:, 0], v[e[:, 1]])
+            v += k * (acc / deg[:, None] - v)
+    return v
+
+
 def pad4(b, fill=b'\x00'):
     return b + fill * ((4 - len(b) % 4) % 4)
 
@@ -72,6 +87,9 @@ def main():
     if len(v) > 65535:
         raise SystemExit('mais de 65535 vértices: reduza mais os triângulos')
 
+    smooth = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+    if smooth > 0:
+        v = taubin_smooth(v, f, smooth).astype(np.float32)
     n = vertex_normals(v, f)
 
     # referencial do controle
