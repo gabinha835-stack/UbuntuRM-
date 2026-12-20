@@ -39,7 +39,20 @@ class DockRenderer(private val gl: GlDraw) {
     private var lastHoverTarget = -1
     private var lastHoverX = -100f
     private var lastHoverY = -100f
-    private var prevToggle = false
+    private var prevPlus = false
+    private var prevMinus = false
+    private var prevB = false
+    private var minusSince = 0L
+    private var minusFired = false
+    var onPlusClick: (() -> Unit)? = null
+    var onMinusHold: (() -> Unit)? = null
+    var onCloseGame: (() -> Unit)? = null
+
+    // arraste das barras (janela e dock se movem separadamente)
+    private var dragging = 0
+    private var dragOffX = 0f
+    private var dragOffY = 0f
+    private var hoverHandle = 0
     private var prevCtrlClick = false
     private var suppress = false
     /** true durante o Beat Saber com o dock fechado: sem linha de apontar e sem abrir o menu. */
@@ -53,6 +66,20 @@ class DockRenderer(private val gl: GlDraw) {
     fun init() {
         winTex = gl.createTexture()
         barTex = gl.createTexture()
+    }
+
+    private var hx = 0f
+    private var hy = 0f
+    private fun handlePlane(id: Int) = if (id == H_BAR) DockLayout.BAR else DockLayout.WINDOW
+    private fun handleY(pl: DockLayout.Plane) = pl.cy + pl.h / 2f + HANDLE_H / 2f + 0.01f
+
+    /** Ponto do raio no plano z = pl.cz, em [hx],[hy]. */
+    private fun hitAtZ(pl: DockLayout.Plane): Boolean {
+        if (d[2] > -1e-4f) return false
+        val t = (pl.cz - o[2]) / d[2]
+        if (t <= 0f) return false
+        hx = o[0] + d[0] * t; hy = o[1] + d[1] * t
+        return true
     }
 
     private fun plane(target: Int) = if (target == Dock.TARGET_BAR) DockLayout.BAR else DockLayout.WINDOW
@@ -81,10 +108,25 @@ class DockRenderer(private val gl: GlDraw) {
         muzzleL: Float, muzzleR: Float,
         tapDown: Boolean
     ) {
-        // MINUS (esq) / PLUS (dir) mostram/escondem o dock
-        val toggle = left.buttons.pressed(JoyConButtons.MINUS) || right.buttons.pressed(JoyConButtons.PLUS)
-        if (toggle && !prevToggle) dock.toggle()
-        prevToggle = toggle
+        // PLUS: clique alterna ambiente <-> realidade mista
+        val plus = right.buttons.pressed(JoyConButtons.PLUS)
+        if (plus && !prevPlus) onPlusClick?.invoke()
+        prevPlus = plus
+
+        // MINUS: clique curto mostra/esconde o dock; segurar recentraliza tudo
+        val minus = left.buttons.pressed(JoyConButtons.MINUS)
+        val nowMs = System.currentTimeMillis()
+        if (minus && !prevMinus) { minusSince = nowMs; minusFired = false }
+        if (minus && !minusFired && nowMs - minusSince >= HOLD_MS) { minusFired = true; onMinusHold?.invoke() }
+        if (!minus && prevMinus && !minusFired) dock.toggle()
+        prevMinus = minus
+
+        // B: fecha o jogo aberto; sem jogo, esconde o dock
+        val bBtn = right.buttons.pressed(JoyConButtons.B) || left.buttons.pressed(JoyConButtons.B)
+        if (bBtn && !prevB) {
+            if (gameMode) onCloseGame?.invoke() else if (dock.visible) dock.toggle()
+        }
+        prevB = bBtn
 
         // fonte do ponteiro: mão direita rastreada > esquerda rastreada > olhar
         val src: HandPose?
@@ -144,6 +186,39 @@ class DockRenderer(private val gl: GlDraw) {
         }
         val click = !suppress && (tapDown || ctrlClick)
         prevCtrlClick = ctrlClick
+
+        // barras de arrastar (acima da janela e acima da barra de apps)
+        if (dragging != 0) {
+            if (click) {
+                val pl = handlePlane(dragging)
+                if (hitAtZ(pl)) {
+                    pl.cx = (hx - dragOffX).coerceIn(-2.5f, 2.5f)
+                    pl.cy = (hy - dragOffY).coerceIn(-1.5f, 1.8f)
+                }
+                hasHit = false; rayLen = 2.5f
+                return
+            }
+            dragging = 0; wasDown = false
+        }
+        hoverHandle = 0
+        for (hid in HANDLES) {
+            val pl = handlePlane(hid)
+            if (hitAtZ(pl) && abs(hx - pl.cx) <= pl.w / 2f && abs(hy - handleY(pl)) <= HANDLE_H / 2f + 0.01f) {
+                hoverHandle = hid
+                break
+            }
+        }
+        if (hoverHandle != 0) {
+            val pl = handlePlane(hoverHandle)
+            hasHit = true; rayLen = (pl.cz - o[2]) / d[2]
+            hitPos[0] = hx; hitPos[1] = hy; hitPos[2] = pl.cz
+            if (click && !wasDown) {
+                dragging = hoverHandle
+                dragOffX = hx - pl.cx; dragOffY = hy - pl.cy
+                wasDown = true; downTarget = Dock.TARGET_NONE
+            }
+            return
+        }
 
         // alvo atual: barra (mais perto) antes da janela
         var target = Dock.TARGET_NONE
@@ -206,6 +281,15 @@ class DockRenderer(private val gl: GlDraw) {
             dock.barSurface.consume { gl.uploadTexture(barTex, it) }
             quad(vp, DockLayout.WINDOW, winTex)
             quad(vp, DockLayout.BAR, barTex)
+            for (hid in HANDLES) {
+                val pl = handlePlane(hid)
+                Matrix.setIdentityM(model, 0)
+                Matrix.translateM(model, 0, pl.cx, handleY(pl), pl.cz)
+                val on = hid == hoverHandle || hid == dragging
+                val c = if (on) 0.95f else 0.55f
+                gl.box(vp, model, pl.w, HANDLE_H, 0.006f, c * 0.6f, c * 0.75f, c, 0.95f)
+                gl.box(vp, model, 0.14f, 0.012f, 0.008f, 0.1f, 0.12f, 0.2f, 1f)
+            }
         }
 
         if (hasRay) {
@@ -230,5 +314,10 @@ class DockRenderer(private val gl: GlDraw) {
 
     private companion object {
         val TARGETS = intArrayOf(Dock.TARGET_BAR, Dock.TARGET_WINDOW)
+        const val H_WIN = 10
+        const val H_BAR = 11
+        val HANDLES = intArrayOf(H_BAR, H_WIN)
+        const val HANDLE_H = 0.05f
+        const val HOLD_MS = 700L
     }
 }

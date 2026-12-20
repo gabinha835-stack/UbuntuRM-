@@ -258,6 +258,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         )
         dock = dk
         renderer.dock = dk
+        renderer.onPlusClick = {
+            runOnUiThread {
+                val n = if (renderer.bgMode == 2) 1 else 2
+                setBackground(n)
+                toast("Fundo: ${bgNames[n]}")
+            }
+        }
+        renderer.onMinusHold = { runOnUiThread { recenter() } }
         dk.start()
         applyStoredColors()
         applyStoredModels()
@@ -612,6 +620,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorL?.recenterYaw(); sensorR?.recenterYaw()
         headYaw0Deg = Math.toDegrees(atan2(-headGl[8].toDouble(), headGl[10].toDouble())).toFloat()
         calib.originSet = true
+        com.joyconxr.dock.DockLayout.reset()
         // dock, avatares e fundo ficam fixos no mundo recentralizado: "frente" passa a ser para onde você olha agora
         toast("Recentralizado: mãos, dock, fundo e avatares agora estão à sua frente.")
     }

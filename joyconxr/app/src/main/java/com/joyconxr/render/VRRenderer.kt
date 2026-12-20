@@ -37,6 +37,10 @@ class VRRenderer : GLSurfaceView.Renderer {
     val right = VirtualController3D(JoyConSide.RIGHT)
 
     val game = SaberGame()
+    var onPlusClick: (() -> Unit)? = null
+        set(v) { field = v; dockR.onPlusClick = v }
+    var onMinusHold: (() -> Unit)? = null
+        set(v) { field = v; dockR.onMinusHold = v }
 
     // ---- modo online / passthrough
     @Volatile var online: com.joyconxr.net.OnlineSession? = null
@@ -88,6 +92,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         dockR.init()
         game.initGl(gl)
         avatars = AvatarRenderer(gl)
+        dockR.onCloseGame = { game.requestStop() }
         passTex = 0
         envTex = 0
         passDirty = true
