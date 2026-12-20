@@ -57,6 +57,8 @@ import com.joyconxr.dock.apps.PongApp
 import com.joyconxr.dock.apps.CfgItem
 import com.joyconxr.dock.apps.SaberApp
 import com.joyconxr.dock.apps.OnlineApp
+import com.joyconxr.dock.apps.FriendsApp
+import com.joyconxr.net.FriendsManager
 import com.joyconxr.net.OnlineConfig
 import com.joyconxr.net.OnlineSession
 import com.joyconxr.dock.apps.SettingsApp
@@ -137,6 +139,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var frameCount = 0
     private var previewMat: Mat? = null
     private val onlineSession = OnlineSession()
+    private lateinit var friends: FriendsManager
     private val onlineCfg = OnlineConfig()
     private var passMat: Mat? = null
     private var passSrc: Bitmap? = null
@@ -200,6 +203,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         prefs = getSharedPreferences("joyconxr", Context.MODE_PRIVATE)
         calib = CalibrationManager(prefs)
+        friends = FriendsManager(prefs, { onlineCfg.name }, { activityText() })
+        friends.onEvent = { toast(it) }
         onlineCfg.room = prefs.getString("onlineRoom", "") ?: ""
         onlineCfg.name = prefs.getString("onlineName", null)
             ?: "Jogador ${10 + java.util.Random().nextInt(90)}".also { prefs.edit().putString("onlineName", it).apply() }
@@ -247,6 +252,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { bpm -> renderer.game.requestStart(bpm); dock?.visible = false },
                     { renderer.game.requestStop() }
                 ),
+                FriendsApp(friends, { showAddFriendDialog() }, { copyFriendCode() }),
                 OnlineApp(
                     onlineSession, onlineCfg,
                     { startOnline() }, { stopOnline() },
@@ -747,6 +753,36 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         toast("Conectando à sala ${onlineCfg.room}…")
     }
 
+    private fun activityText(): String = when {
+        renderer.game.active -> "Jogando Beat Saber"
+        onlineSession.state == OnlineSession.State.ONLINE && onlineCfg.world -> "No mundo VR (${onlineSession.peers.size + 1} na sala)"
+        onlineSession.state == OnlineSession.State.ONLINE -> "Em realidade mista"
+        else -> "Usando o Dayly"
+    }
+
+    private fun copyFriendCode() = runOnUiThread {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Código de amigo Dayly", friends.myCode))
+        toast("Código copiado: ${friends.myCode}")
+    }
+
+    private fun showAddFriendDialog() = runOnUiThread {
+        val et = android.widget.EditText(this).apply {
+            hint = "XXXX-XXXX-XXXX-XXXX-XXXX"; setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Código de amigo")
+            .setMessage("Cole o código que seu amigo copiou no app Amigos.")
+            .setView(et)
+            .setPositiveButton("Enviar pedido") { _, _ ->
+                val err = friends.addByCode(et.text.toString())
+                toast(err ?: "Pedido enviado. Ele precisa aceitar.")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     private fun applyOnlineMode() {
         renderer.worldMode = onlineCfg.world
         setBackground(if (!onlineCfg.world && onlineCfg.passthrough) 2 else prefs.getInt("bgMode", 1), persist = false)
@@ -1053,6 +1089,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         glView.onResume()
+        friends.start()
         lastFrameMs = SystemClock.uptimeMillis()
         startHeadSensors()
         gamepad.start()
@@ -1065,6 +1102,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         ui.removeCallbacks(hudTick)
         sm.unregisterListener(this)
         digitalGyro?.stop()
+        friends.stop()
         glView.onPause()
     }
 

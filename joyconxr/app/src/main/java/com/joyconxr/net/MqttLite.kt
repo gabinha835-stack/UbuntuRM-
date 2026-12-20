@@ -59,10 +59,11 @@ class MqttLite(
         send(0x82, b.toByteArray())
     }
 
-    fun publish(topic: String, payload: ByteArray) {
+    /** [retain]: o broker guarda a última mensagem do tópico (payload vazio + retain apaga). */
+    fun publish(topic: String, payload: ByteArray, retain: Boolean = false) {
         val b = java.io.ByteArrayOutputStream()
         b.write(str(topic)); b.write(payload)
-        send(0x30, b.toByteArray())
+        send(if (retain) 0x31 else 0x30, b.toByteArray())
     }
 
     fun close() = shutdown(null)
