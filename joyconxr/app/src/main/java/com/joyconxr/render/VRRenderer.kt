@@ -89,6 +89,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         game.initGl(gl)
         avatars = AvatarRenderer(gl)
         passTex = 0
+        envTex = 0
         passDirty = true
     }
 
@@ -165,6 +166,26 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
     }
 
+    /** 0 = grade, 1 = sala 360°, 2 = câmera (realidade mista). */
+    @Volatile var bgMode = 1
+    @Volatile var envBitmap: Bitmap? = null
+    private var envTex = 0
+    private val skyVp = FloatArray(16)
+    private val skyView = FloatArray(16)
+
+    private fun drawSky() {
+        val b = envBitmap
+        if (envTex == 0 && b != null) {
+            envTex = gl.createTexture()
+            gl.uploadTexture(envTex, b)
+        }
+        if (envTex == 0) return
+        System.arraycopy(view, 0, skyView, 0, 16)
+        skyView[12] = 0f; skyView[13] = 0f; skyView[14] = 0f
+        Matrix.multiplyMM(skyVp, 0, proj, 0, skyView, 0)
+        gl.skySphere(skyVp, envTex)
+    }
+
     private var passActive = false
     private val passModel = FloatArray(16)
 
@@ -180,8 +201,16 @@ class VRRenderer : GLSurfaceView.Renderer {
     }
 
     private fun drawScene(head: FloatArray, drawHead: Boolean) {
-        if (passActive) drawPassthrough()
-        if (passActive) { drawSceneBody(head, drawHead, false); return }
+        if (passActive) {
+            drawPassthrough()
+            drawSceneBody(head, drawHead, false)
+            return
+        }
+        if (bgMode == 1 && envBitmap != null) {
+            drawSky()
+            drawSceneBody(head, drawHead, false)
+            return
+        }
         drawSceneBody(head, drawHead, true)
     }
 

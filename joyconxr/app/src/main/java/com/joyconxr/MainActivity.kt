@@ -224,7 +224,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fovDeg = CameraFrameSource.horizontalFovDeg(this)
 
         gamepad = GamepadInput(this)
+        try {
+            assets.open("env/sala.jpg").use { renderer.envBitmap = android.graphics.BitmapFactory.decodeStream(it) }
+        } catch (_: Exception) {}
         buildUi()
+        setBackground(prefs.getInt("bgMode", 1).coerceIn(0, 2), persist = false)
 
         val dk = Dock(
             listOf(
@@ -405,6 +409,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         cfg("Rastreio", "Âncora: ${engine.fixedAnchor.name}") { b ->
             engine.fixedAnchor = if (engine.fixedAnchor == Anchor.HEAD) Anchor.WORLD else Anchor.HEAD
             b.text = "Âncora: ${engine.fixedAnchor.name}"
+        }
+        cfg("Tela", "FUNDO: ${bgNames[prefs.getInt("bgMode", 1).coerceIn(0, 2)]}") { b ->
+            val n = (prefs.getInt("bgMode", 1) + 1) % 3
+            setBackground(n)
+            b.text = "FUNDO: ${bgNames[n]}"
         }
         cfg("Tela", "1ª/3ª pessoa") { renderer.firstPerson = !renderer.firstPerson }
         cfg("Tela", "VR BOX") { setStereo(true) }
@@ -603,6 +612,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorL?.recenterYaw(); sensorR?.recenterYaw()
         headYaw0Deg = Math.toDegrees(atan2(-headGl[8].toDouble(), headGl[10].toDouble())).toFloat()
         calib.originSet = true
+        // dock, avatares e fundo ficam fixos no mundo recentralizado: "frente" passa a ser para onde você olha agora
+        toast("Recentralizado: mãos, dock, fundo e avatares agora estão à sua frente.")
     }
 
     // ------------------------------------------------------------------ câmera
@@ -674,27 +685,36 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // ------------------------------------------------------------------ online
 
+    private val bgNames = arrayOf("GRADE", "SALA 360", "CÂMERA (MR)")
+
+    private fun setBackground(mode: Int, persist: Boolean = true) {
+        renderer.bgMode = mode
+        renderer.passthroughOn = mode == 2
+        if (mode == 2) { renderer.passFovDeg = fovDeg; startCamera() }
+        if (persist) prefs.edit().putInt("bgMode", mode).apply()
+    }
+
     private fun saveOnlineCfg() {
         prefs.edit().putString("onlineRoom", onlineCfg.room).putString("onlineName", onlineCfg.name)
             .putInt("onlineColor", onlineCfg.colorIdx).putInt("onlineShape", onlineCfg.shape)
             .putBoolean("onlinePass", onlineCfg.passthrough).apply()
-        if (onlineSession.state != OnlineSession.State.IDLE) renderer.passthroughOn = onlineCfg.passthrough
+        if (onlineSession.state != OnlineSession.State.IDLE)
+            setBackground(if (onlineCfg.passthrough) 2 else prefs.getInt("bgMode", 1), persist = false)
     }
 
     private fun startOnline() {
         saveOnlineCfg()
         renderer.passFovDeg = fovDeg
         renderer.online = onlineSession
-        renderer.passthroughOn = onlineCfg.passthrough
+        if (onlineCfg.passthrough) setBackground(2, persist = false)
         onlineSession.start(onlineCfg)
-        if (onlineCfg.passthrough) startCamera()
         toast("Conectando à sala ${onlineCfg.room}…")
     }
 
     private fun stopOnline() {
         onlineSession.stop()
         renderer.online = null
-        renderer.passthroughOn = false
+        setBackground(prefs.getInt("bgMode", 1), persist = false)
     }
 
     private fun showNameDialog() = runOnUiThread {

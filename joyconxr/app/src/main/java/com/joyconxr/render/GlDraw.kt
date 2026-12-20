@@ -171,6 +171,49 @@ class GlDraw {
         quad = allocFloats(data.size).apply { put(data); position(0) }
     }
 
+    private var skyBuf: FloatBuffer? = null
+    private var skyCount = 0
+
+    /** Esfera equiretangular vista por dentro; [vpRot] = projeção * rotação da vista (sem translação). */
+    fun skySphere(vpRot: FloatArray, tex: Int) {
+        if (skyBuf == null) {
+            val nx = 48; val ny = 24
+            val v = ArrayList<Float>()
+            fun pt(i: Int, j: Int) {
+                val phi = (i.toFloat() / nx - 0.5f) * 2f * Math.PI.toFloat()
+                val th = (0.5f - j.toFloat() / ny) * Math.PI.toFloat()
+                v.add(Math.sin(phi.toDouble()).toFloat() * Math.cos(th.toDouble()).toFloat() * 10f)
+                v.add(Math.sin(th.toDouble()).toFloat() * 10f)
+                v.add(-Math.cos(phi.toDouble()).toFloat() * Math.cos(th.toDouble()).toFloat() * 10f)
+                v.add(i.toFloat() / nx); v.add(j.toFloat() / ny)
+            }
+            for (i in 0 until nx) for (j in 0 until ny) {
+                pt(i, j); pt(i + 1, j); pt(i + 1, j + 1)
+                pt(i, j); pt(i + 1, j + 1); pt(i, j + 1)
+            }
+            skyCount = v.size / 5
+            skyBuf = allocFloats(v.size).apply { put(v.toFloatArray()); position(0) }
+        }
+        val b = skyBuf!!
+        GLES20.glUseProgram(texProgram)
+        GLES20.glUniformMatrix4fv(tMvp, 1, false, vpRot, 0)
+        GLES20.glUniform1f(tAlpha, 1f)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glUniform1i(tTex, 0)
+        b.position(0)
+        GLES20.glEnableVertexAttribArray(tPos)
+        GLES20.glVertexAttribPointer(tPos, 3, GLES20.GL_FLOAT, false, 20, b)
+        b.position(3)
+        GLES20.glEnableVertexAttribArray(tUv)
+        GLES20.glVertexAttribPointer(tUv, 2, GLES20.GL_FLOAT, false, 20, b)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, skyCount)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisableVertexAttribArray(tPos)
+        GLES20.glDisableVertexAttribArray(tUv)
+    }
+
     fun createTexture(): Int {
         val t = IntArray(1)
         GLES20.glGenTextures(1, t, 0)
