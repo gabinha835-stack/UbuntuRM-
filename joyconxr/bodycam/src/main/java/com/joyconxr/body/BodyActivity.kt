@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
 import android.text.InputFilter
+import android.util.Log
 import android.util.Size
 import android.view.Gravity
 import android.view.View
@@ -18,6 +19,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -63,10 +65,26 @@ class BodyActivity : AppCompatActivity() {
     @Volatile private var lastImgH = 640
     @Volatile private var poseSeen = false
 
+    private lateinit var prefs: android.content.SharedPreferences
+    private var firstFrameLogged = false
+    private var firstResultLogged = false
+
+    /** Grava a etapa atual em disco (commit síncrono): se o app morrer por falha nativa, sabemos onde. */
+    private fun stage(s: String) { try { prefs.edit().putString("stage", s).commit() } catch (_: Throwable) {} }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val prefs = getSharedPreferences("body", Context.MODE_PRIVATE)
+        prefs = getSharedPreferences("body", Context.MODE_PRIVATE)
+        val lastCrash = prefs.getString("crash", null)
+        val lastStage = prefs.getString("stage", null)
+        val diedSilently = prefs.getBoolean("open", false)
+        prefs.edit().remove("crash").putBoolean("open", true).putString("stage", "onCreate").commit()
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { prefs.edit().putString("crash", (Log.getStackTraceString(e)).take(3000)).commit() } catch (_: Throwable) {}
+            prevHandler?.uncaughtException(t, e)
+        }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
@@ -95,6 +113,16 @@ class BodyActivity : AppCompatActivity() {
         panel.addView(status); panel.addView(codeBox); panel.addView(row); panel.addView(tip)
         root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
+        if (lastCrash != null || diedSilently) {
+            val msg = if (lastCrash != null) "O app fechou com erro:\n$lastCrash" else
+                "O app fechou sem mensagem (falha nativa). Última etapa: $lastStage"
+            status.text = "Última vez: " + msg.take(700)
+            AlertDialog.Builder(this).setTitle("Erro da última execução").setMessage(msg.take(1500))
+                .setPositiveButton("Copiar") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("erro", msg))
+                }.setNegativeButton("Fechar", null).show()
+        }
 
         startBtn.setOnClickListener {
             if (sending) { stopSending(); return@setOnClickListener }
@@ -126,6 +154,7 @@ class BodyActivity : AppCompatActivity() {
     }
 
     private fun startAll() {
+        stage("criando MediaPipe Pose")
         try {
             val base = BaseOptions.builder().setModelAssetPath("pose_landmarker_full.task").build()
             val opts = PoseLandmarker.PoseLandmarkerOptions.builder()
@@ -142,6 +171,7 @@ class BodyActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             status.text = "Não consegui iniciar o MediaPipe Pose: ${e.message}"; return
         }
+        stage("ligando câmera")
         bindCamera()
     }
 
@@ -166,6 +196,7 @@ class BodyActivity : AppCompatActivity() {
     private fun analyze(img: ImageProxy) {
         try {
             val lm = landmarker ?: return
+            if (!firstFrameLogged) { firstFrameLogged = true; stage("primeiro quadro da câmera") }
             val rot = img.imageInfo.rotationDegrees
             val bmp = img.toBitmap()
             lastImgW = if (rot % 180 == 0) img.width else img.height
@@ -177,6 +208,11 @@ class BodyActivity : AppCompatActivity() {
     }
 
     private fun onResult(r: PoseLandmarkerResult) {
+        try { onResultSafe(r) } catch (_: Throwable) {}
+    }
+
+    private fun onResultSafe(r: PoseLandmarkerResult) {
+        if (!firstResultLogged) { firstResultLogged = true; stage("primeiro resultado do MediaPipe") }
         val lms = r.landmarks().firstOrNull()
         val wl = r.worldLandmarks().firstOrNull()
         if (lms == null || wl == null || lms.size < BodyFrame.N || wl.size < BodyFrame.N) { poseSeen = false; overlay.set(null, lastImgW, lastImgH, front); return }
@@ -199,6 +235,7 @@ class BodyActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isFinishing) prefs.edit().putBoolean("open", false).putString("stage", "fechado normalmente").commit()
         link.stop(); try { provider?.unbindAll() } catch (_: Throwable) {}
         try { landmarker?.close() } catch (_: Throwable) {}
         exec.shutdown()
