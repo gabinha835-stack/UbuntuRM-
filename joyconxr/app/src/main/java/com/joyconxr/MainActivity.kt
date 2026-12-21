@@ -132,6 +132,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var handBlobL: TrackedBlob? = null
     @Volatile private var handBlobR: TrackedBlob? = null
     @Volatile private var handTrackingEnabled = false
+    private var peaceGestureLatched = false
+    private var lastPeaceToggleMs = 0L
 
     private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.10f))
     @Volatile private var camModel: CameraModel? = null
@@ -370,12 +372,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             // sem quadro novo há 0,4 s: a última posição da câmera está velha, não use
             val camFresh = nowMs - lastFrameMs < 400L
             val raw = engine.update(
-                nowMs, sensorL?.state, sensorR?.state,
-                if (camFresh) blobL ?: handBlobL else null,
-                if (camFresh) blobR ?: handBlobR else null
+                nowMs,
+                if (handTrackingEnabled) null else sensorL?.state,
+                if (handTrackingEnabled) null else sensorR?.state,
+                if (camFresh) if (handTrackingEnabled) handBlobL else blobL else null,
+                if (camFresh) if (handTrackingEnabled) handBlobR else blobR else null
             )
             val poses = raw
-            val merged = if (gamepad.connected) Pair(
+            val merged = if (gamepad.connected && !handTrackingEnabled) Pair(
                 poses.first.copy(
                     buttons = JoyConButtons(poses.first.buttons.raw or gamepad.buttonsLeft().raw),
                     stick = if (gamepad.stickLeft() != Pair(0f, 0f)) gamepad.stickLeft() else poses.first.stick
@@ -843,16 +847,47 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             Math.hypot((bl.xNorm - br.xNorm).toDouble(), (bl.yNorm - br.yNorm).toDouble()) < 0.05) {
             if (bl.confidence >= br.confidence) blobR = null else blobL = null
         }
-        if (handTrackingEnabled && handTracker != null) {
+        if (handTracker != null) {
             try {
                 val hands = handTracker!!.process(rgba)
-                handBlobL = hands.first
-                handBlobR = hands.second
+                val gestureList = handTracker!!.gestureStates
+                val peaceNow = gestureList.any { it.peace }
+                val gestureTime = SystemClock.uptimeMillis()
+                if (peaceNow && !peaceGestureLatched && gestureTime - lastPeaceToggleMs > 700L) {
+                    handTrackingEnabled = !handTrackingEnabled
+                    colorEnabled = !handTrackingEnabled
+                    prefs.edit().putBoolean("colorEnabled", colorEnabled).apply()
+                    lastPeaceToggleMs = gestureTime
+                    toast(if (handTrackingEnabled) "Hand Tracking ativado; Color Tracking e entrada Joy-Con pausados." else "Modo Joy-Con + Color Tracking ativado.")
+                }
+                peaceGestureLatched = peaceNow
+
+                if (handTrackingEnabled) {
+                    handBlobL = hands.first
+                    handBlobR = hands.second
+                } else {
+                    handBlobL = null
+                    handBlobR = null
+                }
+
+                // Associa cada gesto à mão esquerda/direita pela posição da palma na imagem.
+                val orderedGestures = gestureList.sortedBy { it.palmX }
+                val gl = orderedGestures.getOrNull(0)
+                val gr = orderedGestures.getOrNull(1)
+                renderer.handPointerLeft = if (handTrackingEnabled && gl != null) floatArrayOf(gl.palmX, gl.palmY) else null
+                renderer.handPointerRight = if (handTrackingEnabled && gr != null) floatArrayOf(gr.palmX, gr.palmY) else null
+                renderer.handPinchLeft = handTrackingEnabled && gl?.pinch == true
+                renderer.handPinchRight = handTrackingEnabled && gr?.pinch == true
+                renderer.handMenuLeft = handTrackingEnabled && gl?.pistol == true
+                renderer.handMenuRight = handTrackingEnabled && gr?.pistol == true
             } catch (e: Throwable) {
                 handTrackingEnabled = false
+                colorEnabled = true
                 handBlobL = null
                 handBlobR = null
-                toast("Hand tracking falhou e foi desativado. O rastreio por cor continua ativo.")
+                renderer.handPointerLeft = null
+                renderer.handPointerRight = null
+                toast("Hand Tracking falhou; Color Tracking foi reativado.")
             }
         } else {
             handBlobL = null
