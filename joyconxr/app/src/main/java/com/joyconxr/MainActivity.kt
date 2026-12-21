@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
@@ -57,6 +58,9 @@ import com.joyconxr.dock.apps.PongApp
 import com.joyconxr.dock.apps.CfgItem
 import com.joyconxr.dock.apps.SaberApp
 import com.joyconxr.dock.apps.OnlineApp
+import com.joyconxr.dock.apps.HandsApp
+import com.joyconxr.vision.AuraFrame
+import com.joyconxr.vision.AuraRenderer
 import com.joyconxr.dock.apps.FriendsApp
 import com.joyconxr.net.FriendsManager
 import com.joyconxr.ui.TouchControls
@@ -178,6 +182,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val onlineCfg = OnlineConfig()
     private var passMat: Mat? = null
     private var passSrc: Bitmap? = null
+    private val aura = AuraRenderer()
+    private val auraFrame = AuraFrame()
+    @Volatile private var handsAppOpen = false
+    @Volatile private var auraOn = true
+    private var handBeforeApp = false
     private var previewBmp: Bitmap? = null
     private var fovDeg = 65f
 
@@ -259,6 +268,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         onlineCfg.passthrough = prefs.getBoolean("onlinePass", true)
         onlineCfg.world = prefs.getBoolean("onlineWorld", false)
         antiDrift = prefs.getBoolean("antiDrift", true)
+        auraOn = prefs.getBoolean("auraOn", true)
         btManager = BluetoothManager(this)
         source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
         forceDigital = prefs.getBoolean("forceDigital", false)
@@ -298,6 +308,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     renderer.game,
                     { bpm -> renderer.game.requestStart(bpm); dock?.visible = false },
                     { renderer.game.requestStop() }
+                ),
+                HandsApp(
+                    auraFrame,
+                    { when {
+                        handTracker == null -> "MediaPipe indisponível neste aparelho"
+                        fullscreen -> "Câmera desligada na tela cheia"
+                        else -> "Mostre as mãos para a câmera traseira"
+                    } },
+                    {
+                        handsAppOpen = true; handBeforeApp = handTrackingEnabled
+                        if (handTracker != null) handTrackingEnabled = true
+                    },
+                    {
+                        handsAppOpen = false
+                        if (!handBeforeApp) { handTrackingEnabled = false; handBlobL = null; handBlobR = null }
+                    }
                 ),
                 FriendsApp(friends, { showAddFriendDialog() }, { copyFriendCode() }),
                 OnlineApp(
@@ -453,6 +479,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (!handTrackingEnabled) { handBlobL = null; handBlobR = null }
             b.text = if (handTrackingEnabled) "MÃO: ON" else "MÃO: OFF"
             if (handTracker == null) toast("MediaPipe não foi inicializado; use o rastreio por cor.")
+        }
+        cfg("Rastreio", "AURA: ${if (prefs.getBoolean("auraOn", true)) "ON" else "OFF"}") { b ->
+            auraOn = !auraOn
+            prefs.edit().putBoolean("auraOn", auraOn).apply()
+            b.text = if (auraOn) "AURA: ON" else "AURA: OFF"
         }
         cfg("Rastreio", "AMBIENTE: OFF") { b ->
             if (!openCvOk) { toast("OpenCV indisponível."); return@cfg }
@@ -832,7 +863,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (cm != camModel) camModel = cm
 
         frameCount++
-        if (renderer.passthroughOn && frameCount % 2 == 0) feedPassthrough(rgba)
+        if ((renderer.passthroughOn || handsAppOpen) && frameCount % 2 == 0) feedPassthrough(rgba)
         if (!renderer.stereo && frameCount % 5 == 0) updatePreview(rgba)
     }
 
@@ -944,7 +975,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         Imgproc.resize(rgba, pm, Size(480.0, 360.0), 0.0, 0.0, Imgproc.INTER_AREA)
         val bmp = passSrc ?: Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888).also { passSrc = it }
         Utils.matToBitmap(pm, bmp)
-        renderer.submitCameraFrame(bmp)
+        // aura neon ciano nas mãos (usa os pontos do MediaPipe, então precisa do rastreio de mãos ligado)
+        val hands = handTracker?.landmarks.orEmpty()
+        if (auraOn && hands.isNotEmpty()) aura.draw(Canvas(bmp), bmp.width, bmp.height, hands)
+        if (renderer.passthroughOn) renderer.submitCameraFrame(bmp)
+        if (handsAppOpen) synchronized(auraFrame.lock) {
+            var fb = auraFrame.bmp
+            if (fb == null || fb.width != bmp.width || fb.height != bmp.height) {
+                fb = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888); auraFrame.bmp = fb
+            }
+            Canvas(fb!!).drawBitmap(bmp, 0f, 0f, null)
+        }
     }
 
     private fun updatePreview(rgba: Mat) {
@@ -1261,6 +1302,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         handTracker?.close()
         previewMat?.release()
         passMat?.release()
+        aura.release()
         onlineSession.stop()
     }
 }

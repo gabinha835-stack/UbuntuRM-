@@ -28,6 +28,11 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
     private var missL = 0
     private var missR = 0
 
+    /** Pontos da(s) mão(s) do último quadro: cada mão = 21 pares (x, y) normalizados. Usado pela aura neon. */
+    @Volatile var landmarks: List<FloatArray> = emptyList()
+        private set
+    private var missAny = 0
+
     init {
         val base = BaseOptions.builder()
             .setModelAssetPath("hand_landmarker.task")
@@ -66,6 +71,11 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
         } finally {
             image.close()
         }
+        val found = result.landmarks().filter { it.size >= 21 }
+        if (found.isNotEmpty()) {
+            missAny = 0
+            landmarks = found.map { pts -> FloatArray(42) { i -> if (i % 2 == 0) pts[i / 2].x() else pts[i / 2].y() } }
+        } else if (++missAny > 3) landmarks = emptyList()
         val raw = convert(result, frameRgba.cols(), frameRgba.rows())
         // suaviza o tremor e só solta a mão depois de alguns quadros sem detecção
         missL = if (raw.first == null) missL + 1 else 0
