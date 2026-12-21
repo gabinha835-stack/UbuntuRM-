@@ -194,6 +194,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var headMode = "—"
     private val rIn = FloatArray(16)
     private val yawFixM = FloatArray(16)
+    // anti-deriva: quando o aparelho está (quase) parado, o giro lateral que o sensor ainda "mede" é deriva e é descartado
+    @Volatile private var antiDrift = true
+    private var yawComp = 0f
+    private var anchorPhi = 0f
+    private var anchorPitch = 0f
+    private var anchorNs = 0L
     @Volatile private var headEvents = 0
     private var headHz = 0
     private var headHzAt = 0L
@@ -252,6 +258,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         onlineCfg.shape = prefs.getInt("onlineShape", 0)
         onlineCfg.passthrough = prefs.getBoolean("onlinePass", true)
         onlineCfg.world = prefs.getBoolean("onlineWorld", false)
+        antiDrift = prefs.getBoolean("antiDrift", true)
         btManager = BluetoothManager(this)
         source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
         forceDigital = prefs.getBoolean("forceDigital", false)
@@ -475,6 +482,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             prefs.edit().putBoolean("colorEnabled", colorEnabled).apply()
             if (!colorEnabled) { blobL = null; blobR = null }
             b.text = if (colorEnabled) "COR: ON" else "COR: OFF"
+        }
+        cfg("Entrada", "ANTI-DERIVA: ${if (prefs.getBoolean("antiDrift", true)) "ON" else "OFF"}") { b ->
+            antiDrift = !antiDrift
+            prefs.edit().putBoolean("antiDrift", antiDrift).apply()
+            b.text = if (antiDrift) "ANTI-DERIVA: ON" else "ANTI-DERIVA: OFF"
+            toast(if (antiDrift) "Parado = imagem parada (descarta deriva do giro)." else "Anti-deriva desligada.")
         }
         cfg("Entrada", "SHIZUKU") { onShizukuButton() }
         cfg("Calibração", "GYRO") { startGyroCalibration() }
@@ -728,7 +741,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun recenter() {
         sensorL?.recenterYaw(); sensorR?.recenterYaw()
-        headYaw0Deg = Math.toDegrees(atan2(-headGl[8].toDouble(), headGl[10].toDouble())).toFloat()
+        headYaw0Deg = Math.toDegrees(atan2(-headGl[8].toDouble(), headGl[10].toDouble())).toFloat() - yawComp
         calib.originSet = true
         com.joyconxr.dock.DockLayout.reset()
         // dock, avatares e fundo ficam fixos no mundo recentralizado: "frente" passa a ser para onde você olha agora
@@ -1159,7 +1172,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         Matrix.transposeM(rCol, 0, rOut, 0)                 // linha-principal -> coluna-principal
         Matrix.multiplyMM(headGl, 0, enuToGl, 0, rCol, 0)   // ENU -> GL
 
-        Matrix.setRotateM(yawFixM, 0, headYaw0Deg, 0f, 1f, 0f)
+        if (antiDrift) {
+            val phi = Math.toDegrees(atan2(headGl[8].toDouble(), headGl[10].toDouble())).toFloat()
+            val pitch = Math.toDegrees(Math.asin((-headGl[9]).toDouble().coerceIn(-1.0, 1.0))).toFloat()
+            val nowNs = SystemClock.elapsedRealtimeNanos()
+            if (anchorNs == 0L) { anchorPhi = phi; anchorPitch = pitch; anchorNs = nowNs }
+            else if (nowNs - anchorNs >= 150_000_000L) {
+                val dt = (nowNs - anchorNs) / 1e9f
+                var dPhi = phi - anchorPhi
+                while (dPhi > 180f) dPhi -= 360f
+                while (dPhi < -180f) dPhi += 360f
+                val speed = Math.hypot(dPhi.toDouble(), (pitch - anchorPitch).toDouble()).toFloat() / dt
+                if (speed < 3.0f) yawComp -= dPhi            // quase parado: o giro lateral medido é deriva
+                anchorPhi = phi; anchorPitch = pitch; anchorNs = nowNs
+            }
+        }
+        Matrix.setRotateM(yawFixM, 0, headYaw0Deg + yawComp, 0f, 1f, 0f)
         val result = FloatArray(16)   // o renderer guarda a referência: precisa ser um array novo por amostra
         Matrix.multiplyMM(result, 0, yawFixM, 0, headGl, 0)
         renderer.headRotation = result
