@@ -68,39 +68,25 @@ class VRRenderer : GLSurfaceView.Renderer {
         return b
     }
 
-    /** Hover e clique nos menus: o ponteiro é a OUTRA mão (linha + pinça). */
+    /** Menu aberto + pinça (de qualquer mão) executa a função do menu: esquerda "−" recentra, direita "+" alterna MR. */
     private fun updateHandMenus(head: FloatArray, poses: Pair<HandPose, HandPose>) {
         val pinchL = poses.first.buttons.pressed(JoyConButtons.ZL)
         val pinchR = poses.second.buttons.pressed(JoyConButtons.ZR)
-        for (m in 0..1) {                       // 0 = menu na mão esquerda (−), 1 = na direita (+)
-            menuHover[m] = false
-            val shown = if (m == 0) menuL else menuR
-            val hand = if (m == 0) modelL else modelR
-            val hp = if (m == 0) poses.first else poses.second
-            val ptr = if (m == 0) modelR else modelL
-            val pp = if (m == 0) poses.second else poses.first
-            if (!shown || !hp.positionValid || !pp.positionValid) continue
-            val cx = hand[12] + head[4] * 0.12f; val cy = hand[13] + head[5] * 0.12f; val cz = hand[14] + head[6] * 0.12f
-            val ox = ptr[12]; val oy = ptr[13]; val oz = ptr[14]
-            val dx = -ptr[8]; val dy = -ptr[9]; val dz = -ptr[10]
-            val den = dx * head[8] + dy * head[9] + dz * head[10]
-            if (den > -1e-3f) continue
-            val t = ((cx - ox) * head[8] + (cy - oy) * head[9] + (cz - oz) * head[10]) / den
-            if (t <= 0f) continue
-            val px = ox + dx * t - cx; val py = oy + dy * t - cy; val pz = oz + dz * t - cz
-            val rx = px * head[0] + py * head[1] + pz * head[2]
-            val ry = px * head[4] + py * head[5] + pz * head[6]
-            if (Math.hypot(rx.toDouble(), ry.toDouble()) < 0.075) {
-                menuHover[m] = true
-                val pinchNow = if (m == 0) pinchR else pinchL
-                val pinchPrev = if (m == 0) prevPinchR else prevPinchL
-                if (pinchNow && !pinchPrev) {
-                    if (m == 1) onPlusClick?.invoke() else onMinusHold?.invoke()
-                    if (m == 0) menuL = false else menuR = false
-                }
-            }
-        }
+        menuHover[0] = false; menuHover[1] = false
+        val edgeL = pinchL && !prevPinchL
+        val edgeR = pinchR && !prevPinchR
         prevPinchL = pinchL; prevPinchR = pinchR
+        if (!edgeL && !edgeR) return
+        // prefere o menu da própria mão que fez a pinça; senão o da outra
+        val m = when {
+            edgeL && menuL -> 0
+            edgeR && menuR -> 1
+            edgeL && menuR -> 1
+            edgeR && menuL -> 0
+            else -> return
+        }
+        if (m == 1) onPlusClick?.invoke() else onMinusHold?.invoke()
+        if (m == 0) menuL = false else menuR = false
     }
 
     private fun drawHandMenus(head: FloatArray) {
