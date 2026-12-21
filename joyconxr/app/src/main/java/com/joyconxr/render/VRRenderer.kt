@@ -33,6 +33,15 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var dock: Dock? = null
     /** true enquanto a tela do celular está sendo tocada (clique do ponteiro do dock). */
     @Volatile var tapDown = false
+    /** Posição normalizada da palma na imagem da câmera (x,y), sem filtro adicional. */
+    @Volatile var handPointerLeft: FloatArray? = null
+    @Volatile var handPointerRight: FloatArray? = null
+    @Volatile var handPinchLeft = false
+    @Volatile var handPinchRight = false
+    @Volatile var handMenuLeft = false
+    @Volatile var handMenuRight = false
+    private var previousPinchLeft = false
+    private var previousPinchRight = false
 
     val left = VirtualController3D(JoyConSide.LEFT)
     val right = VirtualController3D(JoyConSide.RIGHT)
@@ -251,8 +260,14 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         if (worldMode && poses != null && d?.visible != true && !game.active) locomote(poses.first, poses.second, head, frameDt)
         game.update(frameDt, d?.visible == true, modelL, modelR)
+        if (handPinchLeft && !previousPinchLeft && handMenuLeft) onPlusClick?.invoke()
+        if (handPinchRight && !previousPinchRight && handMenuRight) onMinusHold?.invoke()
+        previousPinchLeft = handPinchLeft
+        previousPinchRight = handPinchRight
+
         if (d != null && poses != null) {
-            dockR.update(d, poses.first, poses.second, head, modelL, modelR, left.muzzleZ, right.muzzleZ, tapDown)
+            dockR.update(d, poses.first, poses.second, head, modelL, modelR, left.muzzleZ, right.muzzleZ,
+                tapDown || handPinchLeft || handPinchRight)
         }
         Matrix.transposeM(headInv, 0, head, 0)
 
@@ -401,7 +416,43 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         drawHand(left)
         drawHand(right)
+        handPointerLeft?.let { drawHandPointer(modelL, it, head) }
+        handPointerRight?.let { drawHandPointer(modelR, it, head) }
+        if (handMenuLeft) drawHandMenu(modelL, true)
+        if (handMenuRight) drawHandMenu(modelR, false)
         dock?.let { dockR.draw(vp, it) }
+    }
+
+    /**
+     * Ponteiro rigidamente preso à palma. A posição da mão na imagem determina
+     * a direção; não exige extensão do indicador nem adiciona amortecimento.
+     */
+    private fun drawHandPointer(handModel: FloatArray, palm: FloatArray, head: FloatArray) {
+        val x = ((palm.getOrNull(0) ?: 0.5f) - 0.5f) * 1.8f
+        val y = (0.5f - (palm.getOrNull(1) ?: 0.5f)) * 1.35f
+        vec[0] = x; vec[1] = y; vec[2] = -1f; vec[3] = 0f
+        Matrix.multiplyMV(out, 0, head, 0, vec, 0)
+        val len = Math.sqrt((out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).toDouble()).toFloat().coerceAtLeast(1e-4f)
+        val dx = out[0] / len; val dy = out[1] / len; val dz = out[2] / len
+        val ox = handModel[12]; val oy = handModel[13]; val oz = handModel[14]
+        line[0] = ox; line[1] = oy; line[2] = oz
+        line[3] = ox + dx * 2.4f; line[4] = oy + dy * 2.4f; line[5] = oz + dz * 2.4f
+        gl.lines(vp, identity, line, 6, 0.25f, 0.95f, 1f, 1f, 3f)
+    }
+
+    /** Menu compacto preso à mão: + na esquerda (MR), − na direita (recentralizar). */
+    private fun drawHandMenu(handModel: FloatArray, plus: Boolean) {
+        System.arraycopy(handModel, 0, model, 0, 16)
+        Matrix.translateM(model, 0, 0f, 0.16f, -0.10f)
+        gl.box(vp, model, 0.16f, 0.16f, 0.025f, 0.035f, 0.055f, 0.09f, 0.96f)
+        val s = 0.045f
+        if (plus) {
+            val icon = floatArrayOf(-s, 0f, 0f, s, 0f, 0f, 0f, -s, 0f, 0f, s, 0f)
+            gl.lines(vp, model, icon, icon.size, 0.35f, 1f, 0.55f, 1f, 4f)
+        } else {
+            val icon = floatArrayOf(-s, 0f, 0f, s, 0f, 0f)
+            gl.lines(vp, model, icon, icon.size, 1f, 0.78f, 0.25f, 1f, 4f)
+        }
     }
 
     private fun axisLine(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
