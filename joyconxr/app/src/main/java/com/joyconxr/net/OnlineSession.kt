@@ -34,6 +34,7 @@ class RemotePeer(val id: String) {
     @Volatile var name = "?"
     @Volatile var color = 0xFFFFFFFF.toInt()
     @Volatile var shape = 0
+    @Volatile var legs: FloatArray? = null
     @Volatile var leftValid = false
     @Volatile var rightValid = false
     @Volatile var wx = 0f
@@ -76,6 +77,8 @@ class OnlineSession {
     @Volatile var rigZ = 0f
     @Volatile var rigYaw = 0f
     @Volatile var worldMode = false
+    /** pernas do rastreio de corpo (12 floats) ou null */
+    @Volatile var legs: FloatArray? = null
 
     // dados do avatar local (lidos ao publicar)
     @Volatile var cfg: OnlineConfig = OnlineConfig()
@@ -138,6 +141,7 @@ class OnlineSession {
         val h = head.copyOf(); val l = left.copyOf(); val r = right.copyOf()
         val conf = cfg
         val rx = rigX; val rz = rigZ; val ry = rigYaw; val wm = worldMode
+        val lg = legs?.copyOf()
         sendExec.execute {
             try {
                 val bo = ByteArrayOutputStream()
@@ -149,6 +153,8 @@ class OnlineSession {
                 d.writeByte((if (lv) 1 else 0) or (if (rv) 2 else 0))
                 for (m in arrayOf(h, l, r)) for (f in m) d.writeFloat(f)
                 d.writeFloat(rx); d.writeFloat(rz); d.writeFloat(ry); d.writeByte(if (wm) 1 else 0)
+                // opcional (clientes antigos ignoram o restante): pernas do rastreio de corpo
+                if (lg != null && lg.size == 12) { d.writeByte(1); for (x in lg) d.writeFloat(x) } else d.writeByte(0)
                 c.publish("$topicBase/$myId", encrypt(bo.toByteArray()))
             } catch (_: Exception) {
             } finally { sending = false }
@@ -174,6 +180,12 @@ class OnlineSession {
                 val x = d.readFloat(); val z = d.readFloat(); val yw = d.readFloat(); val wf = d.readUnsignedByte()
                 if (x.isNaN() || z.isNaN() || yw.isNaN() || kotlin.math.abs(x) > 1000f || kotlin.math.abs(z) > 1000f) return
                 p.wx = x; p.wz = z; p.wyaw = yw; p.world = wf == 1
+                if (d.available() >= 1) {
+                    if (d.readUnsignedByte() == 1 && d.available() >= 48) {
+                        val a = FloatArray(12) { d.readFloat() }
+                        p.legs = if (a.any { it.isNaN() || it.isInfinite() || Math.abs(it) > 1.01f }) null else a
+                    } else p.legs = null
+                }
             }
             System.arraycopy(tmp, 0, p.head, 0, 16)
             System.arraycopy(tmp, 16, p.left, 0, 16)

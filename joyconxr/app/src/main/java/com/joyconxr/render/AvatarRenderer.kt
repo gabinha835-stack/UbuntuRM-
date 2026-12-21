@@ -53,8 +53,33 @@ class AvatarRenderer(private val gl: GlDraw) {
             pp[0] = tA[12]; pp[1] = tA[13]; pp[2] = tA[14]
             ff[0] = -tA[8]; ff[1] = -tA[9]; ff[2] = -tA[10]
         }
-        vm.pose(vrmJoints, hq, p.leftValid, lPos, lFwd, p.rightValid, rPos, rFwd)
+        vm.pose(vrmJoints, hq, p.leftValid, lPos, lFwd, p.rightValid, rPos, rFwd, p.legs)
         vm.draw(vp, rootM, vrmJoints)
+        return true
+    }
+
+    /** Pernas do rastreio de corpo do jogador local (ou null). */
+    fun setSelfLegs(l: FloatArray?) { selfPeer.legs = l }
+
+    private val aim = FloatArray(16)
+    private val aimM = FloatArray(16)
+
+    /** Caixa longa em Y com [len] m de comprimento, saindo de (0,0,0) na direção [d] (no referencial de [base]). */
+    private fun limb(vp: FloatArray, base: FloatArray, d: FloatArray, o: Int, len: Float, w: Float, r: Float, g: Float, b: Float): Boolean {
+        val yx = d[o]; val yy = d[o + 1]; val yz = d[o + 2]
+        var rx = 0f; var ry = 0f; var rz = 1f
+        if (Math.abs(yz) > 0.9f) { rx = 1f; rz = 0f }
+        // x = normalize(cross(y, ref))
+        var xx = yy * rz - yz * ry; var xy = yz * rx - yx * rz; var xz = yx * ry - yy * rx
+        val xl = Math.sqrt((xx * xx + xy * xy + xz * xz).toDouble()).toFloat().coerceAtLeast(1e-5f)
+        xx /= xl; xy /= xl; xz /= xl
+        val zx = xy * yz - xz * yy; val zy = xz * yx - xx * yz; val zz = xx * yy - xy * yx
+        aim[0] = xx; aim[1] = xy; aim[2] = xz; aim[3] = 0f
+        aim[4] = yx; aim[5] = yy; aim[6] = yz; aim[7] = 0f
+        aim[8] = zx; aim[9] = zy; aim[10] = zz; aim[11] = 0f
+        aim[12] = yx * len / 2f; aim[13] = yy * len / 2f; aim[14] = yz * len / 2f; aim[15] = 1f
+        Matrix.multiplyMM(aimM, 0, base, 0, aim, 0)
+        gl.box(vp, aimM, w, len, w, r, g, b, 1f)
         return true
     }
 
@@ -199,7 +224,22 @@ class AvatarRenderer(private val gl: GlDraw) {
         // pernas até o chão
         val legTop = hy - 0.66f
         val legH = (legTop - VRRenderer.FLOOR_Y).coerceAtLeast(0.1f)
+        val lg = p.legs
         for (side in intArrayOf(-1, 1)) {
+            if (lg != null) {
+                // rastreio de corpo: coxa e canela seguem a pose (esquerda da pessoa = -X)
+                val o = if (side < 0) 0 else 6
+                Matrix.setIdentityM(m3, 0)
+                Matrix.translateM(m3, 0, hx, legTop, hz)
+                Matrix.rotateM(m3, 0, yawDeg, 0f, 1f, 0f)
+                Matrix.translateM(m3, 0, side * 0.09f, 0f, 0f)
+                val half = legH / 2f
+                limb(vp, m3, lg, o, half, 0.13f, cr * 0.45f, cg * 0.45f, cb * 0.45f)
+                System.arraycopy(m3, 0, m2, 0, 16)
+                Matrix.translateM(m2, 0, lg[o] * half, lg[o + 1] * half, lg[o + 2] * half)
+                limb(vp, m2, lg, o + 3, half, 0.11f, cr * 0.4f, cg * 0.4f, cb * 0.4f)
+                continue
+            }
             Matrix.setIdentityM(m3, 0)
             Matrix.translateM(m3, 0, hx, legTop - legH / 2f, hz)
             Matrix.rotateM(m3, 0, yawDeg, 0f, 1f, 0f)

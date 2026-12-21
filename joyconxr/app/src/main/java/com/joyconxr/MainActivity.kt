@@ -65,6 +65,10 @@ import com.joyconxr.vision.HandGestures
 import com.joyconxr.vision.AuraRenderer
 import com.joyconxr.dock.apps.FriendsApp
 import com.joyconxr.dock.apps.AllAppsApp
+import com.joyconxr.dock.apps.BodyApp
+import com.joyconxr.body.BodyState
+import com.joyconxr.net.BodyFrame
+import com.joyconxr.net.BodyLink
 import com.joyconxr.dock.apps.AvatarsApp
 import com.joyconxr.render.VrmModel
 import com.joyconxr.dock.apps.RecorderApp
@@ -370,6 +374,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 AvatarsApp({ vrmFiles() }, { prefs.getString("vrmFile", "") ?: "" }, { vrmStatus },
                     { try { vrmPicker.launch(arrayOf("*/*")) } catch (_: Throwable) { toast("Não consegui abrir o seletor de arquivos.") } },
                     { n -> selectVrm(n) }, { n -> removeVrm(n) }),
+                BodyApp({ bodyOn }, { bodyCode() }, bodyLink, bodyState, { latestBody },
+                    { setBodyOn(!bodyOn) }, { newBodyCode() }, { copyBodyCode() }),
                 RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { toggleRecording() }),
                 PongApp(),
                 AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
@@ -387,6 +393,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (!prefs.getBoolean("tutorialDone", false)) { dk.visible = true; dk.openId("tutorial") }
         renderer.dock = dk
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
+        if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
         renderer.recorderFactory = { SceneRecorder(applicationContext) }
         renderer.onRecEvent = { m -> recMsg = m; toast(m) }
         renderer.onPlusClick = {
@@ -897,6 +904,41 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     } else toast("E-mail ou senha incorretos.")
                 }.start()
             }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private val bodyLink = BodyLink(sender = false)
+    private val bodyState = BodyState()
+    @Volatile private var latestBody: BodyFrame? = null
+    @Volatile private var bodyOn = false
+
+    private fun bodyCode(): String {
+        var c = prefs.getString("bodyCode", "") ?: ""
+        if (c.length != 8) { c = BodyLink.newCode(); prefs.edit().putString("bodyCode", c).apply() }
+        return c
+    }
+
+    private fun startBodyLink() {
+        bodyLink.onFrame = { f -> latestBody = f; bodyState.update(f) }
+        bodyLink.start(bodyCode())
+    }
+
+    private fun setBodyOn(on: Boolean) {
+        bodyOn = on
+        prefs.edit().putBoolean("bodyOn", on).apply()
+        renderer.bodyState = if (on) bodyState else null
+        if (on) startBodyLink() else bodyLink.stop()
+    }
+
+    private fun newBodyCode() {
+        prefs.edit().putString("bodyCode", BodyLink.newCode()).apply()
+        if (bodyOn) startBodyLink()
+        toast("Novo código gerado. Digite-o de novo no Dayly Body.")
+    }
+
+    private fun copyBodyCode() = runOnUiThread {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Código do corpo", bodyCode()))
+        toast("Código copiado.")
     }
 
     @Volatile private var recMsg = ""
@@ -1560,6 +1602,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         super.onResume()
         glView.onResume()
         friends.start()
+        if (bodyOn) startBodyLink()
         lastFrameMs = SystemClock.uptimeMillis()
         if (!fullscreen) startHeadSensors()
         gamepad.start()
@@ -1569,6 +1612,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onPause() {
         super.onPause()
         try { accounts.saveProfile() } catch (_: Throwable) {}
+        bodyLink.stop()
         gamepad.stop()
         ui.removeCallbacks(hudTick)
         sm.unregisterListener(this)

@@ -1,0 +1,229 @@
+package com.joyconxr.body
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Bundle
+import android.text.InputFilter
+import android.util.Size
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
+import com.joyconxr.net.BodyFrame
+import com.joyconxr.net.BodyLink
+import java.util.concurrent.Executors
+
+/**
+ * Dayly Body: usa a câmera DESTE celular para rastrear o corpo inteiro (MediaPipe Pose) e envia a pose, criptografada,
+ * para o Dayly em outro celular, pelo mesmo código de pareamento.
+ */
+class BodyActivity : AppCompatActivity() {
+
+    private lateinit var preview: PreviewView
+    private lateinit var overlay: SkeletonView
+    private lateinit var status: TextView
+    private lateinit var codeBox: EditText
+    private lateinit var startBtn: Button
+    private val link = BodyLink(sender = true)
+    private var landmarker: PoseLandmarker? = null
+    private val exec = Executors.newSingleThreadExecutor()
+    private var provider: ProcessCameraProvider? = null
+    private var front = false
+    private var sending = false
+    private val frame = BodyFrame()
+    private var lastSendMs = 0L
+    private var fpsCount = 0
+    private var fpsT = 0L
+    private var fps = 0
+    @Volatile private var lastImgW = 480
+    @Volatile private var lastImgH = 640
+    @Volatile private var poseSeen = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val prefs = getSharedPreferences("body", Context.MODE_PRIVATE)
+
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
+        overlay = SkeletonView(this)
+        root.addView(preview, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        root.addView(overlay, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(0xCC0B1020.toInt()); setPadding(24, 24, 24, 24)
+        }
+        status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; text = "Digite o código que aparece no app Corpo do Dayly." }
+        codeBox = EditText(this).apply {
+            hint = "CÓDIGO (8 letras/números)"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(0xFF94A3B8.toInt())
+            filters = arrayOf(InputFilter.AllCaps(), InputFilter.LengthFilter(8))
+            setText(prefs.getString("code", ""))
+        }
+        startBtn = Button(this).apply { text = "INICIAR" }
+        val flip = Button(this).apply { text = "TROCAR CÂMERA" }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(startBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(flip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val tip = TextView(this).apply {
+            setTextColor(0xFFB8C4E0.toInt()); textSize = 12f
+            text = "Apoie o celular parado a 2–3 m, em pé, mostrando o corpo todo de frente. Boa iluminação."
+        }
+        panel.addView(status); panel.addView(codeBox); panel.addView(row); panel.addView(tip)
+        root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        setContentView(root)
+
+        startBtn.setOnClickListener {
+            if (sending) { stopSending(); return@setOnClickListener }
+            val c = codeBox.text.toString().trim().uppercase()
+            if (c.length != 8) { status.text = "O código tem 8 caracteres."; return@setOnClickListener }
+            prefs.edit().putString("code", c).apply()
+            link.start(c); sending = true; startBtn.text = "PARAR"
+        }
+        flip.setOnClickListener { front = !front; bindCamera() }
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startAll()
+        else ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
+
+        overlay.postDelayed(object : Runnable {
+            override fun run() {
+                val s = if (!sending) "Parado." else "Rede: ${link.status}"
+                val p = if (poseSeen) "corpo detectado" else "procurando corpo…"
+                if (landmarker != null) status.text = "$s\n$p · $fps FPS"
+                overlay.postDelayed(this, 500)
+            }
+        }, 500)
+    }
+
+    private fun stopSending() { link.stop(); sending = false; startBtn.text = "INICIAR" }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startAll() else status.text = "Sem permissão da câmera."
+    }
+
+    private fun startAll() {
+        try {
+            val base = BaseOptions.builder().setModelAssetPath("pose_landmarker_full.task").build()
+            val opts = PoseLandmarker.PoseLandmarkerOptions.builder()
+                .setBaseOptions(base)
+                .setRunningMode(RunningMode.LIVE_STREAM)
+                .setNumPoses(1)
+                .setMinPoseDetectionConfidence(0.5f)
+                .setMinPosePresenceConfidence(0.5f)
+                .setMinTrackingConfidence(0.5f)
+                .setResultListener { r, _ -> onResult(r) }
+                .setErrorListener { e -> runOnUiThread { status.text = "Erro MediaPipe: ${e.message}" } }
+                .build()
+            landmarker = PoseLandmarker.createFromOptions(this, opts)
+        } catch (e: Throwable) {
+            status.text = "Não consegui iniciar o MediaPipe Pose: ${e.message}"; return
+        }
+        bindCamera()
+    }
+
+    private fun bindCamera() {
+        val fut = ProcessCameraProvider.getInstance(this)
+        fut.addListener({
+            val p = fut.get(); provider = p
+            val pv = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+            val an = ImageAnalysis.Builder()
+                .setTargetResolution(Size(480, 640))
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .build()
+            an.setAnalyzer(exec) { img -> analyze(img) }
+            p.unbindAll()
+            try {
+                p.bindToLifecycle(this, if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA, pv, an)
+            } catch (e: Throwable) { status.text = "Câmera: ${e.message}" }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun analyze(img: ImageProxy) {
+        try {
+            val lm = landmarker ?: return
+            val rot = img.imageInfo.rotationDegrees
+            val bmp = img.toBitmap()
+            lastImgW = if (rot % 180 == 0) img.width else img.height
+            lastImgH = if (rot % 180 == 0) img.height else img.width
+            val opts = ImageProcessingOptions.builder().setRotationDegrees(rot).build()
+            lm.detectAsync(BitmapImageBuilder(bmp).build(), opts, System.currentTimeMillis())
+        } catch (_: Throwable) {
+        } finally { img.close() }
+    }
+
+    private fun onResult(r: PoseLandmarkerResult) {
+        val lms = r.landmarks().firstOrNull()
+        val wl = r.worldLandmarks().firstOrNull()
+        if (lms == null || wl == null || lms.size < BodyFrame.N || wl.size < BodyFrame.N) { poseSeen = false; overlay.set(null, lastImgW, lastImgH, front); return }
+        poseSeen = true
+        val pts = FloatArray(BodyFrame.N * 2) { if (it % 2 == 0) lms[it / 2].x() else lms[it / 2].y() }
+        overlay.set(pts, lastImgW, lastImgH, front)
+        fpsCount++
+        val now = System.currentTimeMillis()
+        if (now - fpsT >= 1000) { fps = fpsCount; fpsCount = 0; fpsT = now }
+        if (!sending || now - lastSendMs < 30) return
+        lastSendMs = now
+        // MediaPipe: x direita da imagem, y para BAIXO, z cresce para longe da câmera. Pessoa de frente para a câmera:
+        // a direita DELA é a esquerda da imagem. Espaço do Dayly: X direita da pessoa, Y cima, frente = -Z.
+        for (k in 0 until BodyFrame.N) {
+            frame.p[k * 3] = -wl[k].x(); frame.p[k * 3 + 1] = -wl[k].y(); frame.p[k * 3 + 2] = wl[k].z()
+            frame.vis[k] = lms[k].visibility().orElse(0f)
+        }
+        link.send(frame)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        link.stop(); try { provider?.unbindAll() } catch (_: Throwable) {}
+        try { landmarker?.close() } catch (_: Throwable) {}
+        exec.shutdown()
+    }
+
+    /** Desenha o esqueleto sobre a imagem (que está em FIT_CENTER). */
+    private class SkeletonView(ctx: Context) : View(ctx) {
+        @Volatile private var pts: FloatArray? = null
+        private var iw = 480; private var ih = 640; private var mirror = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 6f; color = 0xFF22D3EE.toInt() }
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFACC15.toInt() }
+        fun set(p: FloatArray?, w: Int, h: Int, front: Boolean) { pts = p; iw = w; ih = h; mirror = front; postInvalidate() }
+        private val bones = arrayOf(
+            intArrayOf(11, 12), intArrayOf(11, 13), intArrayOf(13, 15), intArrayOf(12, 14), intArrayOf(14, 16),
+            intArrayOf(11, 23), intArrayOf(12, 24), intArrayOf(23, 24), intArrayOf(23, 25), intArrayOf(25, 27),
+            intArrayOf(24, 26), intArrayOf(26, 28), intArrayOf(27, 31), intArrayOf(28, 32), intArrayOf(0, 11), intArrayOf(0, 12)
+        )
+        override fun onDraw(c: Canvas) {
+            val p = pts ?: return
+            val sc = minOf(width.toFloat() / iw, height.toFloat() / ih)
+            val ox = (width - iw * sc) / 2f; val oy = (height - ih * sc) / 2f
+            fun X(i: Int): Float { val x = if (mirror) 1f - p[i * 2] else p[i * 2]; return ox + x * iw * sc }
+            fun Y(i: Int): Float = oy + p[i * 2 + 1] * ih * sc
+            for (b in bones) c.drawLine(X(b[0]), Y(b[0]), X(b[1]), Y(b[1]), paint)
+            for (i in 0 until 33) c.drawCircle(X(i), Y(i), 6f, dot)
+        }
+    }
+}

@@ -82,7 +82,7 @@ class VrmModel private constructor(
      */
     fun pose(out: FloatArray, headRot: FloatArray,
              lValid: Boolean, lPos: FloatArray, lFwd: FloatArray,
-             rValid: Boolean, rPos: FloatArray, rFwd: FloatArray) {
+             rValid: Boolean, rPos: FloatArray, rFwd: FloatArray, legs: FloatArray? = null) {
         for (i in bones.indices) {
             System.arraycopy(restPosA[i], 0, curPos[i], 0, 3)
             System.arraycopy(restRotA[i], 0, curRot[i], 0, 4)
@@ -94,6 +94,7 @@ class VrmModel private constructor(
             if (a[0] < 0 || a[1] < 0 || a[2] < 0) continue
             solveArm(a, side, if (side == 0) lValid else rValid, if (side == 0) lPos else rPos, if (side == 0) lFwd else rFwd)
         }
+        if (legs != null && legs.size == 12) for (side in 0..1) solveLeg(leg[side], legs, side * 6)
         // raiz = escala/orientação do modelo (índice 0)
         pack(out, 0, floatArrayOf(0f, 0f, 0f), if (flip) FLIPQ else IDQ, null)
         for (i in bones.indices) pack(out, i + 1, curPos[i], curRot[i], invRest[i])
@@ -104,6 +105,27 @@ class VrmModel private constructor(
         val m = if (inv != null) { Matrix.multiplyMM(tmpM, 0, tmpW, 0, inv, 0); tmpM } else tmpW
         val o = joint * 12
         for (r in 0..2) { out[o + r * 4] = m[r]; out[o + r * 4 + 1] = m[4 + r]; out[o + r * 4 + 2] = m[8 + r]; out[o + r * 4 + 3] = m[12 + r] }
+    }
+
+    private val leg = arrayOf(
+        intArrayOf(idx("leftUpperLeg"), idx("leftLowerLeg"), idx("leftFoot")),
+        intArrayOf(idx("rightUpperLeg"), idx("rightLowerLeg"), idx("rightFoot"))
+    )
+
+    /** Pernas por direção: coxa e canela apontam como no rastreio de corpo (vetores unitários em [d], a partir de [o]). */
+    private fun solveLeg(a: IntArray, d: FloatArray, o: Int) {
+        if (a[0] < 0 || a[1] < 0 || a[2] < 0) return
+        val p0 = restPosA[a[0]]; val pk = restPosA[a[1]]; val pa = restPosA[a[2]]
+        val l1 = dist(p0, pk); val l2 = dist(pk, pa)
+        val th = norm(floatArrayOf(d[o], d[o + 1], d[o + 2])); val sh = norm(floatArrayOf(d[o + 3], d[o + 4], d[o + 5]))
+        val d0u = norm(floatArrayOf(pk[0] - p0[0], pk[1] - p0[1], pk[2] - p0[2]))
+        val d0l = norm(floatArrayOf(pa[0] - pk[0], pa[1] - pk[1], pa[2] - pk[2]))
+        curRot[a[0]] = qMul(qFromTo(d0u, th), restRotA[a[0]])
+        curPos[a[1]] = floatArrayOf(p0[0] + th[0] * l1, p0[1] + th[1] * l1, p0[2] + th[2] * l1)
+        curRot[a[1]] = qMul(qFromTo(d0l, sh), restRotA[a[1]])
+        val k = curPos[a[1]]
+        curPos[a[2]] = floatArrayOf(k[0] + sh[0] * l2, k[1] + sh[1] * l2, k[2] + sh[2] * l2)
+        curRot[a[2]] = qMul(qFromTo(d0l, sh), restRotA[a[2]])
     }
 
     private fun solveArm(a: IntArray, side: Int, valid: Boolean, hp: FloatArray, fwd: FloatArray) {

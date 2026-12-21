@@ -294,6 +294,9 @@ class VRRenderer : GLSurfaceView.Renderer {
         width = w; height = h
     }
 
+    /** Rastreio de corpo (Dayly Body); null = desligado. */
+    @Volatile var bodyState: com.joyconxr.body.BodyState? = null
+
     @Volatile private var vrmCurrent: VrmModel? = null
     @Volatile private var vrmOld: VrmModel? = null
     @Volatile private var vrmDirty = false
@@ -324,6 +327,9 @@ class VRRenderer : GLSurfaceView.Renderer {
         lastFrameNs = nowNs
         dockR.gameMode = game.active
         if (handMode && poses != null) updateHandMenus(head, poses)
+        val bs = bodyState
+        val myLegs = if (bs != null && bs.active()) bs.legs.copyOf() else null
+        avatars?.setSelfLegs(myLegs)
         if (worldMode) selfConfig?.let { cfg ->
             val lv0 = poses?.first?.let { it.positionValid || it.orientationValid } == true
             val rv0 = poses?.second?.let { it.positionValid || it.orientationValid } == true
@@ -341,7 +347,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         online?.let { sess ->
             val lv = poses?.first?.let { it.positionValid || it.orientationValid } == true
             val rv = poses?.second?.let { it.positionValid || it.orientationValid } == true
-            sess.rigX = rigX; sess.rigZ = rigZ; sess.rigYaw = rigYaw; sess.worldMode = worldMode
+            sess.legs = myLegs; sess.rigX = rigX; sess.rigZ = rigZ; sess.rigYaw = rigYaw; sess.worldMode = worldMode
             sess.publish(head, modelL, lv, modelR, rv)
             avatars?.update(sess, frameDt)
         }

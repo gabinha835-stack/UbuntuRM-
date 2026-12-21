@@ -39,6 +39,11 @@ jobs:
           name: dayly-debug-apk
           path: joyconxr/app/build/outputs/apk/debug/app-debug.apk
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dayly-body-debug-apk
+          path: joyconxr/bodycam/build/outputs/apk/debug/bodycam-debug.apk
+
       - name: Publicar Dayly na Release dayly-latest
         if: github.event_name != 'pull_request'
         env:
@@ -51,3 +56,5 @@ jobs:
             gh release create dayly-latest --prerelease --target "$GITHUB_SHA" \
               --title "Dayly (build automático)" --notes "APK de debug do Dayly."
           gh release upload dayly-latest Dayly-debug.apk --clobber
+          cp joyconxr/bodycam/build/outputs/apk/debug/bodycam-debug.apk DaylyBody-debug.apk
+          gh release upload dayly-latest DaylyBody-debug.apk --clobber
