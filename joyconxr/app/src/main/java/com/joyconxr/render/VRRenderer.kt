@@ -42,6 +42,10 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var handMenuRight = false
     private var previousPinchLeft = false
     private var previousPinchRight = false
+    private var previousMenuGestureLeft = false
+    private var previousMenuGestureRight = false
+    private var menuVisibleLeft = false
+    private var menuVisibleRight = false
 
     val left = VirtualController3D(JoyConSide.LEFT)
     val right = VirtualController3D(JoyConSide.RIGHT)
@@ -263,8 +267,18 @@ class VRRenderer : GLSurfaceView.Renderer {
         dockR.handDirectionLeft = handPointerLeft?.let { pointerDirection(it, head) }
         dockR.handDirectionRight = handPointerRight?.let { pointerDirection(it, head) }
 
-        if (handPinchLeft && !previousPinchLeft && handMenuLeft) onPlusClick?.invoke()
-        if (handPinchRight && !previousPinchRight && handMenuRight) onMinusHold?.invoke()
+        if (handMenuLeft && !previousMenuGestureLeft) menuVisibleLeft = !menuVisibleLeft
+        if (handMenuRight && !previousMenuGestureRight) menuVisibleRight = !menuVisibleRight
+        if (handPinchLeft && !previousPinchLeft && menuVisibleLeft) {
+            onPlusClick?.invoke()
+            menuVisibleLeft = false
+        }
+        if (handPinchRight && !previousPinchRight && menuVisibleRight) {
+            onMinusHold?.invoke()
+            menuVisibleRight = false
+        }
+        previousMenuGestureLeft = handMenuLeft
+        previousMenuGestureRight = handMenuRight
         previousPinchLeft = handPinchLeft
         previousPinchRight = handPinchRight
 
@@ -419,8 +433,8 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         drawHand(left)
         drawHand(right)
-        if (handMenuLeft) drawHandMenu(modelL, true)
-        if (handMenuRight) drawHandMenu(modelR, false)
+        if (menuVisibleLeft) drawHandMenu(modelL, true)
+        if (menuVisibleRight) drawHandMenu(modelR, false)
         dock?.let { dockR.draw(vp, it) }
     }
 
