@@ -28,6 +28,36 @@ class AvatarRenderer(private val gl: GlDraw) {
         var sx = 0f; var sz = 0f; var syaw = 0f
     }
 
+    /** Avatar .vrm do jogador local (só aparece no espelho e na gravação; não é enviado aos outros). */
+    @Volatile var vrm: VrmModel? = null
+    private val vrmJoints = FloatArray(32 * 12)
+    private val rootM = FloatArray(16); private val invRoot = FloatArray(16)
+    private val tA = FloatArray(16); private val tH = FloatArray(16)
+    private val lPos = FloatArray(3); private val rPos = FloatArray(3)
+    private val lFwd = FloatArray(3); private val rFwd = FloatArray(3)
+
+    private fun drawSelfVrm(vp: FloatArray, v: View, vm: VrmModel, head: FloatArray, hx: Float, hy: Float, hz: Float): Boolean {
+        if (vm.jointCount > 32) return false
+        val yaw = Math.toDegrees(Math.atan2(head[8].toDouble(), head[10].toDouble())).toFloat()
+        Matrix.setIdentityM(rootM, 0)
+        Matrix.translateM(rootM, 0, hx, VRRenderer.FLOOR_Y + hy, hz)
+        Matrix.rotateM(rootM, 0, yaw, 0f, 1f, 0f)
+        Matrix.invertM(invRoot, 0, rootM, 0)
+        Matrix.multiplyMM(tA, 0, invRoot, 0, head, 0)
+        val hq = VrmModel.quatOf(tA)
+        val p = v.peer
+        for (side in 0..1) {
+            Matrix.multiplyMM(tH, 0, wTmp, 0, if (side == 0) v.l else v.r, 0)
+            Matrix.multiplyMM(tA, 0, invRoot, 0, tH, 0)
+            val pp = if (side == 0) lPos else rPos; val ff = if (side == 0) lFwd else rFwd
+            pp[0] = tA[12]; pp[1] = tA[13]; pp[2] = tA[14]
+            ff[0] = -tA[8]; ff[1] = -tA[9]; ff[2] = -tA[10]
+        }
+        vm.pose(vrmJoints, hq, p.leftValid, lPos, lFwd, p.rightValid, rPos, rFwd)
+        vm.draw(vp, rootM, vrmJoints)
+        return true
+    }
+
     private val views = HashMap<String, View>()
     private val world = FloatArray(16)
     private val m = FloatArray(16)
@@ -127,6 +157,8 @@ class AvatarRenderer(private val gl: GlDraw) {
         Matrix.multiplyMM(m, 0, wTmp, 0, v.head, 0)
         // posição da cabeça: a matriz recebida só tem rotação; a cabeça fica na origem do mundo remoto
         val hx = m[12]; val hy = m[13]; val hz = m[14]
+        val vm = vrm
+        if (vm != null && v === selfView && drawSelfVrm(vp, v, vm, m, hx, hy, hz)) return
         val wide = if (p.shape == 2) 1.25f else 1f
         gl.box(vp, m, 0.20f * wide, 0.23f, 0.21f, cr, cg, cb, 1f)
         // viseira / olhos na frente (-Z da cabeça)

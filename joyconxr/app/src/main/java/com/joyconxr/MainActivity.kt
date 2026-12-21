@@ -65,6 +65,8 @@ import com.joyconxr.vision.HandGestures
 import com.joyconxr.vision.AuraRenderer
 import com.joyconxr.dock.apps.FriendsApp
 import com.joyconxr.dock.apps.AllAppsApp
+import com.joyconxr.dock.apps.AvatarsApp
+import com.joyconxr.render.VrmModel
 import com.joyconxr.dock.apps.RecorderApp
 import com.joyconxr.render.SceneRecorder
 import com.joyconxr.dock.apps.StoreApp
@@ -365,6 +367,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 browserApp,
                 PaintApp(),
                 ClockApp(),
+                AvatarsApp({ vrmFiles() }, { prefs.getString("vrmFile", "") ?: "" }, { vrmStatus },
+                    { try { vrmPicker.launch(arrayOf("*/*")) } catch (_: Throwable) { toast("Não consegui abrir o seletor de arquivos.") } },
+                    { n -> selectVrm(n) }, { n -> removeVrm(n) }),
                 RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { toggleRecording() }),
                 PongApp(),
                 AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
@@ -381,6 +386,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         catalog.attach(dk)
         if (!prefs.getBoolean("tutorialDone", false)) { dk.visible = true; dk.openId("tutorial") }
         renderer.dock = dk
+        (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
         renderer.recorderFactory = { SceneRecorder(applicationContext) }
         renderer.onRecEvent = { m -> recMsg = m; toast(m) }
         renderer.onPlusClick = {
@@ -894,6 +900,52 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     @Volatile private var recMsg = ""
+    @Volatile private var vrmStatus = ""
+
+    private fun vrmDir() = java.io.File(filesDir, "vrm").also { it.mkdirs() }
+    private fun vrmFiles(): List<String> = vrmDir().listFiles { f -> f.name.endsWith(".vrm", true) }?.map { it.name }?.sorted() ?: emptyList()
+
+    private val vrmPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        vrmStatus = "Copiando arquivo…"
+        Thread {
+            try {
+                var n = "avatar.vrm"
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) n = it.getString(0) ?: n
+                }
+                n = n.replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                if (!n.endsWith(".vrm", true)) n += ".vrm"
+                val out = java.io.File(vrmDir(), n)
+                contentResolver.openInputStream(uri)?.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                selectVrm(n)
+            } catch (e: Throwable) { vrmStatus = "Falha ao copiar: " + e.javaClass.simpleName }
+        }.start()
+    }
+
+    private fun selectVrm(name: String) {
+        prefs.edit().putString("vrmFile", name).apply()
+        if (name.isEmpty()) { renderer.setVrm(null); vrmStatus = "Avatar padrão (blocos)."; return }
+        vrmStatus = "Carregando $name…"
+        Thread {
+            try {
+                val bytes = java.io.File(vrmDir(), name).readBytes()
+                val m = VrmModel.parse(bytes, name)
+                renderer.setVrm(m)
+                vrmStatus = "$name carregado (${m.triangles / 1000} mil triângulos). Veja no espelho do VR Chat."
+            } catch (e: Throwable) {
+                renderer.setVrm(null)
+                vrmStatus = "Não consegui carregar: " + (e.message ?: e.javaClass.simpleName).take(70)
+            }
+        }.start()
+    }
+
+    private fun removeVrm(name: String) {
+        java.io.File(vrmDir(), name).delete()
+        if ((prefs.getString("vrmFile", "") ?: "") == name) selectVrm("") else vrmStatus = "Removido."
+    }
 
     private fun toggleRecording() {
         if (renderer.recOn) renderer.recReq = 2 else renderer.recReq = 1

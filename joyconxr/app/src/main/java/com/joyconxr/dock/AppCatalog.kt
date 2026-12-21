@@ -32,6 +32,7 @@ class AppCatalog(
         AppMeta("friends", "Amigos, status e códigos.", "Social", true),
         AppMeta("online", "Realidade mista online com avatares.", "Social", true),
         AppMeta("vrchat", "Mundo VR com espelho e sala.", "Social", true),
+        AppMeta("avatars", "Seus avatares .vrm para o espelho do VR Chat.", "Social", true),
         AppMeta("saber", "Beat Saber com sabres no lugar dos controles.", "Jogos", true),
         AppMeta("pong", "Pong.", "Jogos", true),
         AppMeta("paint", "Quadro de desenho.", "Ferramentas", true),

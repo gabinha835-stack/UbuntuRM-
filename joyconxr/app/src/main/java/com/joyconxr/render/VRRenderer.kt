@@ -282,6 +282,8 @@ class VRRenderer : GLSurfaceView.Renderer {
         dockR.init()
         game.initGl(gl)
         avatars = AvatarRenderer(gl)
+        vrmCurrent?.invalidateGl()
+        avatars?.vrm = vrmCurrent
         dockR.onCloseGame = { game.requestStop() }
         passTex = 0
         envTex = 0
@@ -292,7 +294,19 @@ class VRRenderer : GLSurfaceView.Renderer {
         width = w; height = h
     }
 
+    @Volatile private var vrmCurrent: VrmModel? = null
+    @Volatile private var vrmOld: VrmModel? = null
+    @Volatile private var vrmDirty = false
+
+    /** Troca o avatar .vrm do jogador local (null = avatar de blocos). Pode ser chamado de qualquer thread. */
+    fun setVrm(m: VrmModel?) { vrmOld = vrmCurrent; vrmCurrent = m; vrmDirty = true }
+
     override fun onDrawFrame(unused: GL10?) {
+        if (vrmDirty) {
+            vrmDirty = false
+            vrmOld?.releaseGl(); vrmOld = null
+            avatars?.vrm = vrmCurrent
+        }
         if (worldMode) GLES20.glClearColor(0.03f, 0.06f, 0.16f, 1f) else GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
