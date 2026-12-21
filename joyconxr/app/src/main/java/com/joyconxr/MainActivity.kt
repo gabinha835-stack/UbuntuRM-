@@ -809,10 +809,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var accounts: AccountManager
     private lateinit var catalog: AppCatalog
 
-    private fun launchPackage(pkg: String): Boolean = try {
-        val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); true
-    } catch (_: Throwable) { false }
+    private fun launchPackage(pkg: String): Boolean {
+        return try {
+            val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     private fun openLauncherSettings() = runOnUiThread {
         try { startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }
