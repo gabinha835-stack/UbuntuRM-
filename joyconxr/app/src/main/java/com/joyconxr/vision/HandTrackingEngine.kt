@@ -30,8 +30,6 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
     /** Pontos da(s) mão(s) do último quadro: cada mão = 21 pares (x, y) normalizados. Usado pela aura neon. */
     @Volatile var landmarks: List<FloatArray> = emptyList()
         private set
-    /** Gestos no mesmo quadro e na mesma ordem dos resultados do MediaPipe. */
-        private set
     private var missAny = 0
 
     /** Pontos (21 pares x,y normalizados) da mão esquerda/direita do USUÁRIO, na mesma decisão usada para os blobs. */
