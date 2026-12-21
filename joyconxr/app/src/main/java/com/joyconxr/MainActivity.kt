@@ -881,13 +881,20 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 renderer.handMenuLeft = handTrackingEnabled && gl?.pistol == true
                 renderer.handMenuRight = handTrackingEnabled && gr?.pistol == true
             } catch (e: Throwable) {
+                android.util.Log.e("DaylyHandTracking", "Falha ao processar quadro do MediaPipe", e)
                 handTrackingEnabled = false
                 colorEnabled = true
+                prefs.edit().putBoolean("colorEnabled", true).apply()
                 handBlobL = null
                 handBlobR = null
                 renderer.handPointerLeft = null
                 renderer.handPointerRight = null
-                toast("Hand Tracking falhou; Color Tracking foi reativado.")
+                renderer.handPinchLeft = false
+                renderer.handPinchRight = false
+                renderer.handMenuLeft = false
+                renderer.handMenuRight = false
+                val reason = e.message?.take(140)?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                toast("Hand Tracking falhou (" + e.javaClass.simpleName + "): " + reason)
             }
         } else {
             handBlobL = null
