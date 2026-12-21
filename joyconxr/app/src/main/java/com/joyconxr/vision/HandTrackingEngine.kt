@@ -31,6 +31,9 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
     /** Pontos da(s) mão(s) do último quadro: cada mão = 21 pares (x, y) normalizados. Usado pela aura neon. */
     @Volatile var landmarks: List<FloatArray> = emptyList()
         private set
+    /** Gestos no mesmo quadro e na mesma ordem dos resultados do MediaPipe. */
+    @Volatile var gestureStates: List<HandGestureState> = emptyList()
+        private set
     private var missAny = 0
 
     init {
@@ -75,7 +78,11 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
         if (found.isNotEmpty()) {
             missAny = 0
             landmarks = found.map { pts -> FloatArray(42) { i -> if (i % 2 == 0) pts[i / 2].x() else pts[i / 2].y() } }
-        } else if (++missAny > 3) landmarks = emptyList()
+            gestureStates = landmarks.map { HandGestureController.classify(it) }
+        } else if (++missAny > 3) {
+            landmarks = emptyList()
+            gestureStates = emptyList()
+        }
         val raw = convert(result, frameRgba.cols(), frameRgba.rows())
         // suaviza o tremor e só solta a mão depois de alguns quadros sem detecção
         missL = if (raw.first == null) missL + 1 else 0
