@@ -193,6 +193,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var forceDigital = false
     private var headMode = "—"
     private val rIn = FloatArray(16)
+    private val yawFixM = FloatArray(16)
+    @Volatile private var headEvents = 0
+    private var headHz = 0
+    private var headHzAt = 0L
     private val rOut = FloatArray(16)
     private val rCol = FloatArray(16)
     private val headGl = FloatArray(16)
@@ -1085,7 +1089,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 .append(if (paired.isEmpty()) "nenhum" else paired.joinToString { it.side.name.take(1) })
                 .append('\n')
         }
-        sb.append("Cabeça: ").append(headMode).append('\n')
+        val tNow = SystemClock.uptimeMillis()
+        if (tNow - headHzAt >= 1000L) { headHz = headEvents; headEvents = 0; headHzAt = tNow }
+        sb.append("Cabeça: ").append(headMode).append(" · ").append(headHz).append(" Hz\n")
         sb.append("Shizuku: ").append(when (ShizukuHelper.status()) {
             ShizukuHelper.Status.NOT_RUNNING -> "não está rodando"
             ShizukuHelper.Status.NO_PERMISSION -> "rodando, falta permissão (botão SHIZUKU)"
@@ -1153,11 +1159,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         Matrix.transposeM(rCol, 0, rOut, 0)                 // linha-principal -> coluna-principal
         Matrix.multiplyMM(headGl, 0, enuToGl, 0, rCol, 0)   // ENU -> GL
 
-        val yawFix = FloatArray(16)
-        Matrix.setRotateM(yawFix, 0, headYaw0Deg, 0f, 1f, 0f)
-        val result = FloatArray(16)
-        Matrix.multiplyMM(result, 0, yawFix, 0, headGl, 0)
+        Matrix.setRotateM(yawFixM, 0, headYaw0Deg, 0f, 1f, 0f)
+        val result = FloatArray(16)   // o renderer guarda a referência: precisa ser um array novo por amostra
+        Matrix.multiplyMM(result, 0, yawFixM, 0, headGl, 0)
         renderer.headRotation = result
+        headEvents++
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -1174,11 +1180,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val rot = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         when {
             !forceDigital && game != null -> {
-                sm.registerListener(this, game, SensorManager.SENSOR_DELAY_GAME)
+                sm.registerListener(this, game, SensorManager.SENSOR_DELAY_FASTEST)
                 headMode = "giroscópio"
             }
             !forceDigital && rot != null && sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null -> {
-                sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
+                sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_FASTEST)
                 headMode = "rotação do Android"
             }
             else -> {

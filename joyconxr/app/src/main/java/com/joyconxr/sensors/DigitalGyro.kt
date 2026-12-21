@@ -36,6 +36,7 @@ class DigitalGyro(
     private var haveG = false
     private var haveM = false
     private val r = FloatArray(16)
+    private val r2 = FloatArray(16)
 
     fun start() {
         accel?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
@@ -50,14 +51,17 @@ class DigitalGyro(
     override fun onSensorChanged(e: SensorEvent) {
         when (e.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
-                lowPass(g, e.values, if (haveG) 0.12f else 1f)
+                val n = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
+                // sacudida/aceleração forte: a gravidade não está mais ali; ignora a amostra em vez de dar um tranco
+                if (haveG && abs(n - SensorManager.GRAVITY_EARTH) > 3.0f) return
+                lowPass(g, e.values, if (haveG) 0.20f else 1f)
                 haveG = true
                 emit()
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
                 val n = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
                 if (n < 15f || n > 90f) return   // leitura implausível (ímã/interferência)
-                lowPass(m, e.values, if (haveM) 0.08f else 1f)
+                lowPass(m, e.values, if (haveM) 0.10f else 1f)
                 haveM = true
             }
         }
@@ -71,8 +75,10 @@ class DigitalGyro(
 
     private fun emit() {
         if (!haveG) return
-        val ok = haveM && SensorManager.getRotationMatrix(r, null, g, m)
-        if (!ok) fromGravityOnly()
+        val ok = haveM && SensorManager.getRotationMatrix(r2, null, g, m)
+        if (ok) System.arraycopy(r2, 0, r, 0, 16)
+        else if (!haveM) fromGravityOnly()
+        else return   // bússola com leitura ruim neste instante: mantém a última orientação (sem pular o giro lateral)
         onMatrix(r)
     }
 
