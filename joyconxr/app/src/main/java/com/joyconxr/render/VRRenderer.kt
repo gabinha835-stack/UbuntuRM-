@@ -369,6 +369,46 @@ class VRRenderer : GLSurfaceView.Renderer {
             Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
             drawScene(head, drawHead = !firstPerson)
         }
+        handleRecording(head)
+    }
+
+    // ---- gravação 16:9 (ver SceneRecorder)
+    @Volatile var recReq = 0                       // 1 = iniciar, 2 = parar
+    @Volatile var recorderFactory: (() -> SceneRecorder)? = null
+    @Volatile var onRecEvent: ((String) -> Unit)? = null
+    @Volatile var recMs = 0L
+    @Volatile var recOn = false
+    private var recorder: SceneRecorder? = null
+
+    private fun handleRecording(head: FloatArray) {
+        val req = recReq
+        if (req == 1 && recorder == null) {
+            recReq = 0
+            val r = recorderFactory?.invoke()
+            if (r != null && r.start()) { recorder = r; recOn = true; onRecEvent?.invoke("Gravando em 16:9 (sem áudio).") }
+            else { recOn = false; onRecEvent?.invoke("Não consegui iniciar a gravação: " + (r?.error ?: "sem gravador")) }
+        }
+        val r = recorder ?: run { if (req == 2) recReq = 0; return }
+        if (r.due()) {
+            r.frame {
+                GLES20.glViewport(0, 0, r.width, r.height)
+                if (worldMode) GLES20.glClearColor(0.03f, 0.06f, 0.16f, 1f) else GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+                Matrix.perspectiveM(proj, 0, 58.7f, r.width.toFloat() / r.height, 0.05f, 50f)
+                System.arraycopy(headInv, 0, view, 0, 16)
+                Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+                drawScene(head, drawHead = false)
+            }
+            GLES20.glViewport(0, 0, width, height)
+        }
+        recMs = r.elapsedMs()
+        if (req == 2 || r.error != null) {
+            recReq = 0
+            val err = r.error
+            val ok = r.stop()
+            recorder = null; recOn = false
+            onRecEvent?.invoke(if (ok) "Vídeo salvo em Filmes/Dayly." else "Gravação falhou" + (err?.let { ": $it" } ?: ": nenhum quadro."))
+        }
     }
 
     /** 0 = grade, 1 = sala 360°, 2 = câmera (realidade mista). */

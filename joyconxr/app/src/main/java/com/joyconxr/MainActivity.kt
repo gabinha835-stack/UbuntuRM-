@@ -65,6 +65,8 @@ import com.joyconxr.vision.HandGestures
 import com.joyconxr.vision.AuraRenderer
 import com.joyconxr.dock.apps.FriendsApp
 import com.joyconxr.dock.apps.AllAppsApp
+import com.joyconxr.dock.apps.RecorderApp
+import com.joyconxr.render.SceneRecorder
 import com.joyconxr.dock.apps.StoreApp
 import com.joyconxr.dock.apps.AccountApp
 import com.joyconxr.dock.apps.TutorialApp
@@ -363,12 +365,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 browserApp,
                 PaintApp(),
                 ClockApp(),
+                RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { toggleRecording() }),
                 PongApp(),
                 AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
                 StoreApp(catalog, { id -> dock?.appById(id)?.name ?: id }, { id -> dock?.appById(id)?.iconColor ?: 0xFF475569.toInt() },
                     { showAddSiteDialog() }),
                 AccountApp(accounts, { showAccountDialog(false) }, { showAccountDialog(true) },
-                    { accounts.saveProfile(); toast("Perfil salvo.") }, { accountLogout() }, { accountDelete() }),
+                    { accounts.saveProfile(); toast("Perfil salvo.") }, { accountLogout() }, { accountDelete() },
+                    { backupExport() }, { backupImport() }),
                 TutorialApp({ a -> tutorialAction(a) }, { finishTutorial() })
             ) + catalog.dynamicApps(),
             ui
@@ -377,6 +381,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         catalog.attach(dk)
         if (!prefs.getBoolean("tutorialDone", false)) { dk.visible = true; dk.openId("tutorial") }
         renderer.dock = dk
+        renderer.recorderFactory = { SceneRecorder(applicationContext) }
+        renderer.onRecEvent = { m -> recMsg = m; toast(m) }
         renderer.onPlusClick = {
             runOnUiThread {
                 val n = if (renderer.bgMode == 2) 1 else 2
@@ -885,6 +891,61 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     } else toast("E-mail ou senha incorretos.")
                 }.start()
             }.setNegativeButton("Cancelar", null).show()
+    }
+
+    @Volatile private var recMsg = ""
+
+    private fun toggleRecording() {
+        if (renderer.recOn) renderer.recReq = 2 else renderer.recReq = 1
+    }
+
+    private var backupPw = ""
+    private val exportLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val pw = backupPw; backupPw = ""
+        Thread {
+            try {
+                val data = accounts.exportBackup(pw)
+                contentResolver.openOutputStream(uri)?.use { it.write(data) }
+                toast("Backup salvo.")
+            } catch (e: Throwable) { toast("Falha ao salvar o backup: ${e.javaClass.simpleName}") }
+        }.start()
+    }
+    private val importLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val data = try { contentResolver.openInputStream(uri)?.use { it.readBytes() } } catch (_: Throwable) { null }
+        if (data == null) { toast("Não consegui ler o arquivo."); return@registerForActivityResult }
+        askBackupPassword("Senha do backup") { pw ->
+            Thread {
+                if (accounts.importBackup(data, pw)) { toast("Backup restaurado."); runOnUiThread { recreate() } }
+                else toast("Senha errada ou arquivo inválido.")
+            }.start()
+        }
+    }
+
+    private fun askBackupPassword(title: String, then: (String) -> Unit) {
+        val pw = android.widget.EditText(this).apply {
+            hint = "senha do backup"; setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this).setTitle(title).setView(pw)
+            .setPositiveButton("OK") { _, _ -> val t = pw.text.toString(); if (t.length >= 6) then(t) else toast("Use pelo menos 6 caracteres.") }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun backupExport() = runOnUiThread {
+        askBackupPassword("Escolha uma senha para o backup") { pw ->
+            backupPw = pw
+            try { exportLauncher.launch("dayly-backup.dayly") } catch (_: Throwable) { toast("Não consegui abrir o seletor de arquivos.") }
+        }
+    }
+
+    private fun backupImport() = runOnUiThread {
+        try { importLauncher.launch(arrayOf("*/*")) } catch (_: Throwable) { toast("Não consegui abrir o seletor de arquivos.") }
     }
 
     private fun accountLogout() { Thread { accounts.logout(); toast("Você saiu da conta. As configurações atuais continuam.") }.start() }

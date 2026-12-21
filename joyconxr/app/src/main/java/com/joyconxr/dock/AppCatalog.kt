@@ -35,7 +35,8 @@ class AppCatalog(
         AppMeta("saber", "Beat Saber com sabres no lugar dos controles.", "Jogos", true),
         AppMeta("pong", "Pong.", "Jogos", true),
         AppMeta("paint", "Quadro de desenho.", "Ferramentas", true),
-        AppMeta("clock", "Relógio.", "Ferramentas", true)
+        AppMeta("clock", "Relógio.", "Ferramentas", true),
+        AppMeta("recorder", "Grava a cena em vídeo 16:9 na galeria.", "Ferramentas", true)
     )
 
     val installed = LinkedHashSet<String>()

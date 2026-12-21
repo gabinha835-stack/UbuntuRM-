@@ -66,9 +66,7 @@ class AccountManager(ctx: Context, private val main: SharedPreferences) {
         store.edit().remove("a:$k").remove("p:$k").remove("current").apply()
     }
 
-    /** Guarda as configurações atuais no perfil da conta (ignora o que é de conta/sessão). */
-    fun saveProfile() {
-        val k = current ?: return
+    private fun snapshotJson(): String {
         val o = JSONObject()
         for ((name, v) in main.all) {
             val e = JSONObject()
@@ -83,28 +81,61 @@ class AccountManager(ctx: Context, private val main: SharedPreferences) {
             }
             o.put(name, e)
         }
-        store.edit().putString("p:$k", o.toString()).apply()
+        return o.toString()
+    }
+
+    private fun applyJson(s: String): Boolean = try {
+        val o = JSONObject(s)
+        val ed = main.edit().clear()
+        for (name in o.keys()) {
+            val e = o.getJSONObject(name)
+            when (e.getString("t")) {
+                "b" -> ed.putBoolean(name, e.getBoolean("v"))
+                "i" -> ed.putInt(name, e.getInt("v"))
+                "l" -> ed.putLong(name, e.getLong("v"))
+                "f" -> ed.putFloat(name, e.getDouble("v").toFloat())
+                "s" -> ed.putString(name, e.getString("v"))
+                "S" -> { val a = e.getJSONArray("v"); ed.putStringSet(name, (0 until a.length()).map { a.getString(it) }.toSet()) }
+            }
+        }
+        ed.commit()
+    } catch (_: Exception) { false }
+
+    /** Guarda as configurações atuais no perfil da conta. */
+    fun saveProfile() {
+        val k = current ?: return
+        store.edit().putString("p:$k", snapshotJson()).apply()
     }
 
     /** Aplica o perfil salvo sobre as configurações. O app deve ser recriado depois. */
     fun restoreProfile(): Boolean {
         val k = current ?: return false
         val s = store.getString("p:$k", null) ?: return false
-        return try {
-            val o = JSONObject(s)
-            val ed = main.edit().clear()
-            for (name in o.keys()) {
-                val e = o.getJSONObject(name)
-                when (e.getString("t")) {
-                    "b" -> ed.putBoolean(name, e.getBoolean("v"))
-                    "i" -> ed.putInt(name, e.getInt("v"))
-                    "l" -> ed.putLong(name, e.getLong("v"))
-                    "f" -> ed.putFloat(name, e.getDouble("v").toFloat())
-                    "s" -> ed.putString(name, e.getString("v"))
-                    "S" -> { val a = e.getJSONArray("v"); ed.putStringSet(name, (0 until a.length()).map { a.getString(it) }.toSet()) }
-                }
-            }
-            ed.apply(); true
-        } catch (_: Exception) { false }
+        return applyJson(s)
     }
+
+    // ---- backup em arquivo (leva o perfil para outro aparelho): AES-256-GCM, chave PBKDF2 da senha escolhida
+
+    private fun backupKey(pw: String, salt: ByteArray) = javax.crypto.spec.SecretKeySpec(
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(pw.toCharArray(), salt, 150_000, 256)).encoded, "AES")
+
+    fun exportBackup(pw: String): ByteArray {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, backupKey(pw, salt), javax.crypto.spec.GCMParameterSpec(128, iv))
+        return MAGIC + salt + iv + c.doFinal(snapshotJson().toByteArray())
+    }
+
+    /** Falso se a senha estiver errada ou o arquivo não for um backup do Dayly. */
+    fun importBackup(data: ByteArray, pw: String): Boolean = try {
+        require(data.size > MAGIC.size + 28 && data.copyOfRange(0, MAGIC.size).contentEquals(MAGIC))
+        val salt = data.copyOfRange(MAGIC.size, MAGIC.size + 16)
+        val iv = data.copyOfRange(MAGIC.size + 16, MAGIC.size + 28)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, backupKey(pw, salt), javax.crypto.spec.GCMParameterSpec(128, iv))
+        applyJson(String(c.doFinal(data, MAGIC.size + 28, data.size - MAGIC.size - 28)))
+    } catch (_: Exception) { false }
+
+    companion object { private val MAGIC = "DAYLYBK1".toByteArray() }
 }
