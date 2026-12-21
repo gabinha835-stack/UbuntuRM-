@@ -13,7 +13,30 @@ import android.os.SystemClock
  * Dock com barra de apps e uma janela ativa. Os apps desenham em bitmaps na thread de UI;
  * o renderer OpenGL só lê as texturas ([windowSurface], [barSurface]) e envia eventos de ponteiro.
  */
-class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
+class Dock(initialApps: List<PanelApp>, private val ui: Handler) {
+
+    /** Todos os apps conhecidos (inclui atalhos criados depois). Só os "instalados" aparecem no sistema. */
+    private val apps = java.util.concurrent.CopyOnWriteArrayList(initialApps)
+    @Volatile var installed: Set<String> = initialApps.map { it.id }.toSet()
+    /** ids fixados na barra (no máximo [MAX_BAR]). */
+    @Volatile var pinned: List<String> = emptyList()
+
+    private fun barApps(): List<PanelApp> = pinned.mapNotNull { id -> apps.find { it.id == id && it.id in installed } }.take(MAX_BAR)
+
+    fun appById(id: String): PanelApp? = apps.find { it.id == id }
+    fun installedApps(): List<PanelApp> = apps.filter { it.id in installed }
+
+    fun addApp(app: PanelApp) { ui.post { if (apps.none { it.id == app.id }) apps.add(app) } }
+    fun removeApp(id: String) {
+        ui.post {
+            val i = apps.indexOfFirst { it.id == id }
+            if (i < 0) return@post
+            if (i == active) { apps[i].onStop(); active = -1 } else if (i < active) active--
+            apps.removeAt(i)
+        }
+    }
+    /** Abre o app com este id, sem mexer na visibilidade (chamar na thread de UI). */
+    fun openId(id: String) { ui.post { val i = apps.indexOfFirst { it.id == id }; if (i >= 0) open(i) } }
 
     val windowSurface = PanelSurface(DockLayout.WIN_PX_W, DockLayout.WIN_PX_H)
     val barSurface = PanelSurface(DockLayout.BAR_PX_W, DockLayout.BAR_PX_H)
@@ -56,7 +79,8 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
     fun toggle() { visible = !visible }
 
     fun open(index: Int) {
-        if (index !in apps.indices || index == active) return
+        if (index !in apps.indices) return
+        if (index == active && !apps[index].id.startsWith("apk:")) return
         apps.getOrNull(active)?.onStop()
         active = index
         lastWinMs = 0L
@@ -87,7 +111,7 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
             TARGET_BAR -> {
                 val i = iconAt(x, y)
                 if (action == PanelApp.HOVER || action == PanelApp.MOVE) hover = i
-                if (action == PanelApp.DOWN && i >= 0) open(i)
+                if (action == PanelApp.DOWN && i >= 0) barApps().getOrNull(i)?.let { a -> open(apps.indexOf(a)) }
             }
             TARGET_WINDOW -> {
                 hover = -1
@@ -100,7 +124,7 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
     // ---------------- layout da barra
 
     private fun iconRect(i: Int, out: RectF) {
-        val n = apps.size
+        val n = barApps().size
         val total = n * ICON + (n - 1) * GAP
         val x0 = (DockLayout.BAR_PX_W - total) / 2f
         val left = x0 + i * (ICON + GAP)
@@ -109,7 +133,7 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
 
     private fun iconAt(x: Float, y: Float): Int {
         val r = RectF()
-        for (i in apps.indices) {
+        for (i in barApps().indices) {
             iconRect(i, r)
             if (x >= r.left && x <= r.right && y >= 0f && y <= DockLayout.BAR_PX_H) return i
         }
@@ -124,9 +148,9 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
             rect.set(0f, 0f, DockLayout.BAR_PX_W.toFloat(), DockLayout.BAR_PX_H.toFloat())
             c.drawRoundRect(rect, 40f, 40f, bg)
 
-            for ((i, app) in apps.withIndex()) {
+            for ((i, app) in barApps().withIndex()) {
                 iconRect(i, rect)
-                val lit = i == hover || i == active
+                val lit = i == hover || apps.indexOf(app) == active
                 icon.color = if (lit) brighten(app.iconColor) else app.iconColor
                 c.drawRoundRect(rect, 26f, 26f, icon)
 
@@ -138,7 +162,7 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
                 text.isFakeBoldText = false
                 PanelApp.centerText(c, app.name, rect.centerX(), 160f, text)
 
-                if (i == active) {
+                if (apps.indexOf(app) == active) {
                     icon.color = Color.WHITE
                     c.drawCircle(rect.centerX(), 182f, 4f, icon)
                 }
@@ -165,7 +189,7 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
         bg.shader = null
         text.textSize = 64f
         text.isFakeBoldText = true
-        PanelApp.centerText(c, "JoyconXR", w / 2f, h / 2f - 50f, text)
+        PanelApp.centerText(c, "Dayly", w / 2f, h / 2f - 50f, text)
         text.isFakeBoldText = false
         text.textSize = 28f
         PanelApp.centerText(c, "Aponte para um app na barra abaixo e use o gatilho (ZR / ZL)", w / 2f, h / 2f + 20f, text)
@@ -186,5 +210,6 @@ class Dock(private val apps: List<PanelApp>, private val ui: Handler) {
         const val TARGET_BAR = 2
         private const val ICON = 112f
         private const val GAP = 32f
+        const val MAX_BAR = 7
     }
 }

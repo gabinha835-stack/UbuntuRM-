@@ -1,0 +1,13 @@
+[
+  {"name":"Wikipédia","url":"https://pt.wikipedia.org","color":"#64748B","desc":"Enciclopédia livre."},
+  {"name":"YouTube","url":"https://www.youtube.com","color":"#DC2626","desc":"Vídeos."},
+  {"name":"OpenStreetMap","url":"https://www.openstreetmap.org","color":"#16A34A","desc":"Mapas."},
+  {"name":"Excalidraw","url":"https://excalidraw.com","color":"#7C3AED","desc":"Quadro branco para desenhar diagramas."},
+  {"name":"Lichess","url":"https://lichess.org","color":"#0F766E","desc":"Xadrez online grátis."},
+  {"name":"2048","url":"https://play2048.co","color":"#D97706","desc":"Jogo de quebra-cabeça."},
+  {"name":"Windy","url":"https://www.windy.com","color":"#0EA5E9","desc":"Mapa de vento e clima."},
+  {"name":"Hacker News","url":"https://news.ycombinator.com","color":"#EA580C","desc":"Notícias de tecnologia."},
+  {"name":"GitHub","url":"https://github.com","color":"#334155","desc":"Código."},
+  {"name":"Three.js exemplos","url":"https://threejs.org/examples","color":"#2563EB","desc":"Demos 3D no navegador."},
+  {"name":"A-Frame exemplos","url":"https://aframe.io/examples/","color":"#DB2777","desc":"Demos de realidade virtual na web."}
+]

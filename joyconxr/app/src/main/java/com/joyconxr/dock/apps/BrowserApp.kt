@@ -75,6 +75,9 @@ class BrowserApp(
 
     override fun onStop() { web?.onPause() }
 
+    /** Abre o endereço no WebView (atalhos de sites do dock). */
+    fun openUrl(u: String) { web?.loadUrl(u) }
+
     override fun release() {
         web?.let { host.removeView(it); it.destroy() }
         web = null

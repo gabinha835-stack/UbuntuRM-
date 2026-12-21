@@ -35,6 +35,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -63,6 +64,14 @@ import com.joyconxr.vision.AuraFrame
 import com.joyconxr.vision.HandGestures
 import com.joyconxr.vision.AuraRenderer
 import com.joyconxr.dock.apps.FriendsApp
+import com.joyconxr.dock.apps.AllAppsApp
+import com.joyconxr.dock.apps.StoreApp
+import com.joyconxr.dock.apps.AccountApp
+import com.joyconxr.dock.apps.TutorialApp
+import com.joyconxr.dock.apps.WebShortcutApp
+import com.joyconxr.dock.apps.AndroidShortcutApp
+import com.joyconxr.dock.AppCatalog
+import com.joyconxr.account.AccountManager
 import com.joyconxr.net.FriendsManager
 import com.joyconxr.ui.TouchControls
 import com.joyconxr.net.OnlineConfig
@@ -302,6 +311,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         buildUi()
         setBackground(prefs.getInt("bgMode", 1).coerceIn(0, 2), persist = false)
 
+        accounts = AccountManager(this, prefs)
+        val browserApp = BrowserApp(this, rootLayout)
+        catalog = AppCatalog(
+            prefs,
+            { e -> WebShortcutApp(e, browserApp) },
+            { pkg, name -> AndroidShortcutApp(pkg, name) { launchPackage(it) } }
+        )
         val dk = Dock(
             listOf(
                 ModelsApp(
@@ -344,14 +360,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { toggleSolo() }, { renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE }
                 ),
                 ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
-                BrowserApp(this, rootLayout),
+                browserApp,
                 PaintApp(),
                 ClockApp(),
-                PongApp()
-            ),
+                PongApp(),
+                AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
+                StoreApp(catalog, { id -> dock?.appById(id)?.name ?: id }, { id -> dock?.appById(id)?.iconColor ?: 0xFF475569.toInt() },
+                    { showAddSiteDialog() }),
+                AccountApp(accounts, { showAccountDialog(false) }, { showAccountDialog(true) },
+                    { accounts.saveProfile(); toast("Perfil salvo.") }, { accountLogout() }, { accountDelete() }),
+                TutorialApp({ a -> tutorialAction(a) }, { finishTutorial() })
+            ) + catalog.dynamicApps(),
             ui
         )
         dock = dk
+        catalog.attach(dk)
+        if (!prefs.getBoolean("tutorialDone", false)) { dk.visible = true; dk.openId("tutorial") }
         renderer.dock = dk
         renderer.onPlusClick = {
             runOnUiThread {
@@ -781,6 +805,85 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
     }
+
+    private lateinit var accounts: AccountManager
+    private lateinit var catalog: AppCatalog
+
+    private fun launchPackage(pkg: String): Boolean = try {
+        val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); true
+    } catch (_: Throwable) { false }
+
+    private fun openLauncherSettings() = runOnUiThread {
+        try { startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }
+        catch (_: Throwable) { toast("Abra Configurações do Android → Apps → Apps padrão → Launcher e escolha Dayly.") }
+    }
+
+    private fun finishTutorial() {
+        prefs.edit().putBoolean("tutorialDone", true).apply()
+        dock?.openId("allapps")
+    }
+
+    private fun tutorialAction(a: String) {
+        runOnUiThread {
+            when (a) {
+                "recenter" -> recenter()
+                "gyro" -> startGyroCalibration()
+                "cores" -> dock?.openId("colors")
+                "apps" -> dock?.openId("allapps")
+                "store" -> dock?.openId("store")
+                "account" -> dock?.openId("account")
+            }
+        }
+    }
+
+    private fun showAddSiteDialog() = runOnUiThread {
+        val lay = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(40, 10, 40, 0) }
+        val n = android.widget.EditText(this).apply { hint = "Nome (opcional)"; setSingleLine(true) }
+        val u = android.widget.EditText(this).apply {
+            hint = "endereço, ex.: lichess.org"; setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        lay.addView(n); lay.addView(u)
+        AlertDialog.Builder(this).setTitle("Adicionar site").setView(lay)
+            .setPositiveButton("Instalar") { _, _ ->
+                val url = u.text.toString().trim()
+                if (url.contains('.')) { catalog.addWeb(n.text.toString().trim(), url); toast("Site instalado. Abra em Todos os apps.") }
+                else toast("Endereço inválido.")
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun showAccountDialog(create: Boolean) = runOnUiThread {
+        val lay = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(40, 10, 40, 0) }
+        val em = android.widget.EditText(this).apply {
+            hint = "e-mail"; setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val pw = android.widget.EditText(this).apply {
+            hint = "senha"; setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        lay.addView(em); lay.addView(pw)
+        AlertDialog.Builder(this)
+            .setTitle(if (create) "Criar conta (só neste aparelho)" else "Entrar")
+            .setView(lay)
+            .setPositiveButton(if (create) "Criar" else "Entrar") { _, _ ->
+                val e = em.text.toString(); val p = pw.text.toString()
+                Thread {
+                    if (create) {
+                        val err = accounts.create(e, p)
+                        toast(err ?: "Conta criada. Seu perfil atual foi salvo nela.")
+                    } else if (accounts.login(e, p)) {
+                        if (accounts.restoreProfile()) { toast("Perfil carregado."); runOnUiThread { recreate() } }
+                        else { accounts.saveProfile(); toast("Conectado. Perfil criado a partir das configurações atuais.") }
+                    } else toast("E-mail ou senha incorretos.")
+                }.start()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun accountLogout() { Thread { accounts.logout(); toast("Você saiu da conta. As configurações atuais continuam.") }.start() }
+
+    private fun accountDelete() { accounts.delete(); toast("Conta apagada deste aparelho.") }
 
     private fun recenter() {
         sensorL?.recenterYaw(); sensorR?.recenterYaw()
@@ -1346,6 +1449,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onPause() {
         super.onPause()
+        try { accounts.saveProfile() } catch (_: Throwable) {}
         gamepad.stop()
         ui.removeCallbacks(hudTick)
         sm.unregisterListener(this)
