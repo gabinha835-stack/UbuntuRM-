@@ -8,7 +8,6 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
-import org.opencv.android.Utils
 import org.opencv.core.Mat
 import kotlin.math.hypot
 
@@ -59,12 +58,27 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
         if (nowMs - lastRunMs < MIN_INTERVAL_MS) return lastResult
         lastRunMs = nowMs
         var bmp = bitmap
-        if (bmp == null || bmp.width != frameRgba.cols() || bmp.height != frameRgba.rows()) {
-            bmp?.recycle()
+        if (bmp == null || bmp.width != frameRgba.cols() || bmp.height != frameRgba.rows() || bmp.isRecycled) {
+            if (bmp != null && !bmp.isRecycled) bmp.recycle()
             bmp = Bitmap.createBitmap(frameRgba.cols(), frameRgba.rows(), Bitmap.Config.ARGB_8888)
             bitmap = bmp
         }
-        Utils.matToBitmap(frameRgba, bmp)
+
+        // Evita Utils.matToBitmap: em alguns aparelhos Android ele falha em
+        // AndroidBitmap_lockPixels mesmo com Mat RGBA_8888 válido.
+        // Copia RGBA do OpenCV para pixels ARGB via API pública do Bitmap.
+        val rgbaBytes = ByteArray(frameRgba.cols() * frameRgba.rows() * 4)
+        frameRgba.get(0, 0, rgbaBytes)
+        val argbPixels = IntArray(frameRgba.cols() * frameRgba.rows())
+        var src = 0
+        for (i in argbPixels.indices) {
+            val red = rgbaBytes[src++].toInt() and 0xFF
+            val green = rgbaBytes[src++].toInt() and 0xFF
+            val blue = rgbaBytes[src++].toInt() and 0xFF
+            val alpha = rgbaBytes[src++].toInt() and 0xFF
+            argbPixels[i] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+        }
+        bmp.setPixels(argbPixels, 0, frameRgba.cols(), 0, 0, frameRgba.cols(), frameRgba.rows())
 
         val image = BitmapImageBuilder(bmp).build()
         val now = SystemClock.uptimeMillis().coerceAtLeast(lastTimestampMs + 1)
