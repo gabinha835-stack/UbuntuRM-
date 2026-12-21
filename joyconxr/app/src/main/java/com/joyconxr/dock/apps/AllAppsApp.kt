@@ -246,8 +246,14 @@ class AllAppsApp(
         }
     }
 
-    private fun launch(pkg: String): Boolean = try {
-        val i = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); context.startActivity(i); true
-    } catch (_: Throwable) { false }
+    private fun launch(pkg: String): Boolean {
+        return try {
+            val i = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 }
