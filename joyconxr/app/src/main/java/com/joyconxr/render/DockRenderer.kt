@@ -57,6 +57,9 @@ class DockRenderer(private val gl: GlDraw) {
     private var suppress = false
     /** true durante o Beat Saber com o dock fechado: sem linha de apontar e sem abrir o menu. */
     @Volatile var gameMode = false
+    /** Direção calculada pelo movimento da palma; null mantém o apontamento IMU antigo. */
+    @Volatile var handDirectionLeft: FloatArray? = null
+    @Volatile var handDirectionRight: FloatArray? = null
 
     private val uv = FloatArray(2)
     private val model = FloatArray(16)
@@ -138,9 +141,16 @@ class DockRenderer(private val gl: GlDraw) {
             else -> { src = null; m = null; muzzle = 0f }
         }
         if (m != null) {
-            // frente = -Z local (coluna 2 da matriz)
-            d[0] = -m[8]; d[1] = -m[9]; d[2] = -m[10]
-            o[0] = m[12] + m[8] * muzzle; o[1] = m[13] + m[9] * muzzle; o[2] = m[14] + m[10] * muzzle
+            val handDirection = if (src === right) handDirectionRight else handDirectionLeft
+            if (handDirection != null && handDirection.size >= 3) {
+                // No modo mãos, o raio começa no centro da palma e segue o gesto espacial da mão.
+                d[0] = handDirection[0]; d[1] = handDirection[1]; d[2] = handDirection[2]
+                o[0] = m[12]; o[1] = m[13]; o[2] = m[14]
+            } else {
+                // frente = -Z local (coluna 2 da matriz)
+                d[0] = -m[8]; d[1] = -m[9]; d[2] = -m[10]
+                o[0] = m[12] + m[8] * muzzle; o[1] = m[13] + m[9] * muzzle; o[2] = m[14] + m[10] * muzzle
+            }
         } else {
             d[0] = -head[8]; d[1] = -head[9]; d[2] = -head[10]
             o[0] = 0f; o[1] = 0f; o[2] = 0f
