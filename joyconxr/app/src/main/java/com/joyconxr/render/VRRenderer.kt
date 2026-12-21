@@ -2,6 +2,7 @@ package com.joyconxr.render
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -34,18 +35,6 @@ class VRRenderer : GLSurfaceView.Renderer {
     /** true enquanto a tela do celular está sendo tocada (clique do ponteiro do dock). */
     @Volatile var tapDown = false
     /** Posição normalizada da palma na imagem da câmera (x,y), sem filtro adicional. */
-    @Volatile var handPointerLeft: FloatArray? = null
-    @Volatile var handPointerRight: FloatArray? = null
-    @Volatile var handPinchLeft = false
-    @Volatile var handPinchRight = false
-    @Volatile var handMenuLeft = false
-    @Volatile var handMenuRight = false
-    private var previousPinchLeft = false
-    private var previousPinchRight = false
-    private var previousMenuGestureLeft = false
-    private var previousMenuGestureRight = false
-    private var menuVisibleLeft = false
-    private var menuVisibleRight = false
 
     val left = VirtualController3D(JoyConSide.LEFT)
     val right = VirtualController3D(JoyConSide.RIGHT)
@@ -55,6 +44,83 @@ class VRRenderer : GLSurfaceView.Renderer {
         set(v) { field = v; dockR.onPlusClick = v }
     var onMinusHold: (() -> Unit)? = null
         set(v) { field = v; dockR.onMinusHold = v }
+
+    // ---- modo mãos (sinal de paz): linha saindo da mão, pinça = clique, menus + e − no 👆
+    @Volatile var handMode = false
+    @Volatile var menuL = false     // mão esquerda mostrando o menu "−" (recentralizar)
+    @Volatile var menuR = false     // mão direita mostrando o menu "+" (realidade mista)
+    private var menuTex = IntArray(2)
+    private var menuHover = BooleanArray(2)
+    private var prevPinchL = false
+    private var prevPinchR = false
+    private val menuModel = FloatArray(16)
+    private val mc = FloatArray(3)
+
+    private fun menuBitmap(glyph: String, caption: String): Bitmap {
+        val b = Bitmap.createBitmap(128, 160, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = 0xE6102030.toInt(); c.drawCircle(64f, 64f, 60f, p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 6f; p.color = 0xFF00E5FF.toInt(); c.drawCircle(64f, 64f, 58f, p)
+        p.style = android.graphics.Paint.Style.FILL; p.color = Color.WHITE; p.textAlign = android.graphics.Paint.Align.CENTER
+        p.isFakeBoldText = true; p.textSize = 84f; c.drawText(glyph, 64f, 92f, p)
+        p.textSize = 26f; p.color = 0xFF00E5FF.toInt(); c.drawText(caption, 64f, 152f, p)
+        return b
+    }
+
+    /** Hover e clique nos menus: o ponteiro é a OUTRA mão (linha + pinça). */
+    private fun updateHandMenus(head: FloatArray, poses: Pair<HandPose, HandPose>) {
+        val pinchL = poses.first.buttons.pressed(JoyConButtons.ZL)
+        val pinchR = poses.second.buttons.pressed(JoyConButtons.ZR)
+        for (m in 0..1) {                       // 0 = menu na mão esquerda (−), 1 = na direita (+)
+            menuHover[m] = false
+            val shown = if (m == 0) menuL else menuR
+            val hand = if (m == 0) modelL else modelR
+            val hp = if (m == 0) poses.first else poses.second
+            val ptr = if (m == 0) modelR else modelL
+            val pp = if (m == 0) poses.second else poses.first
+            if (!shown || !hp.positionValid || !pp.positionValid) continue
+            val cx = hand[12] + head[4] * 0.12f; val cy = hand[13] + head[5] * 0.12f; val cz = hand[14] + head[6] * 0.12f
+            val ox = ptr[12]; val oy = ptr[13]; val oz = ptr[14]
+            val dx = -ptr[8]; val dy = -ptr[9]; val dz = -ptr[10]
+            val den = dx * head[8] + dy * head[9] + dz * head[10]
+            if (den > -1e-3f) continue
+            val t = ((cx - ox) * head[8] + (cy - oy) * head[9] + (cz - oz) * head[10]) / den
+            if (t <= 0f) continue
+            val px = ox + dx * t - cx; val py = oy + dy * t - cy; val pz = oz + dz * t - cz
+            val rx = px * head[0] + py * head[1] + pz * head[2]
+            val ry = px * head[4] + py * head[5] + pz * head[6]
+            if (Math.hypot(rx.toDouble(), ry.toDouble()) < 0.075) {
+                menuHover[m] = true
+                val pinchNow = if (m == 0) pinchR else pinchL
+                val pinchPrev = if (m == 0) prevPinchR else prevPinchL
+                if (pinchNow && !pinchPrev) {
+                    if (m == 1) onPlusClick?.invoke() else onMinusHold?.invoke()
+                    if (m == 0) menuL = false else menuR = false
+                }
+            }
+        }
+        prevPinchL = pinchL; prevPinchR = pinchR
+    }
+
+    private fun drawHandMenus(head: FloatArray) {
+        for (m in 0..1) {
+            val shown = if (m == 0) menuL else menuR
+            val ctrl = if (m == 0) left else right
+            if (!shown || ctrl.pose?.positionValid != true) continue
+            if (menuTex[m] == 0) {
+                menuTex[m] = gl.createTexture()
+                gl.uploadTexture(menuTex[m], if (m == 0) menuBitmap("−", "CENTRO") else menuBitmap("+", "MR"))
+            }
+            val hand = if (m == 0) modelL else modelR
+            System.arraycopy(head, 0, menuModel, 0, 16)
+            menuModel[12] = hand[12] + head[4] * 0.12f; menuModel[13] = hand[13] + head[5] * 0.12f; menuModel[14] = hand[14] + head[6] * 0.12f
+            val sz = if (menuHover[m]) 0.16f else 0.13f
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            gl.texturedQuad(vp, menuModel, sz, sz * 1.25f, menuTex[m], 1f)
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        }
+    }
 
     // ---- mundo virtual (VR chat): andar com o analógico
     @Volatile var rigX = 0f
@@ -257,6 +323,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         val frameDt = if (lastFrameNs == 0L) 0.016f else (nowNs - lastFrameNs) / 1e9f
         lastFrameNs = nowNs
         dockR.gameMode = game.active
+        if (handMode && poses != null) updateHandMenus(head, poses)
         if (worldMode) selfConfig?.let { cfg ->
             val lv0 = poses?.first?.let { it.positionValid || it.orientationValid } == true
             val rv0 = poses?.second?.let { it.positionValid || it.orientationValid } == true
@@ -264,27 +331,10 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         if (worldMode && poses != null && d?.visible != true && !game.active) locomote(poses.first, poses.second, head, frameDt)
         game.update(frameDt, d?.visible == true, modelL, modelR)
-        dockR.handDirectionLeft = handPointerLeft?.let { pointerDirection(it, head) }
-        dockR.handDirectionRight = handPointerRight?.let { pointerDirection(it, head) }
-
-        if (handMenuLeft && !previousMenuGestureLeft) menuVisibleLeft = !menuVisibleLeft
-        if (handMenuRight && !previousMenuGestureRight) menuVisibleRight = !menuVisibleRight
-        if (handPinchLeft && !previousPinchLeft && menuVisibleLeft) {
-            onPlusClick?.invoke()
-            menuVisibleLeft = false
-        }
-        if (handPinchRight && !previousPinchRight && menuVisibleRight) {
-            onMinusHold?.invoke()
-            menuVisibleRight = false
-        }
-        previousMenuGestureLeft = handMenuLeft
-        previousMenuGestureRight = handMenuRight
-        previousPinchLeft = handPinchLeft
-        previousPinchRight = handPinchRight
 
         if (d != null && poses != null) {
             dockR.update(d, poses.first, poses.second, head, modelL, modelR, left.muzzleZ, right.muzzleZ,
-                tapDown || handPinchLeft || handPinchRight)
+                tapDown)
         }
         Matrix.transposeM(headInv, 0, head, 0)
 
@@ -433,34 +483,8 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         drawHand(left)
         drawHand(right)
-        if (menuVisibleLeft) drawHandMenu(modelL, true)
-        if (menuVisibleRight) drawHandMenu(modelR, false)
+        if (handMode) drawHandMenus(head)
         dock?.let { dockR.draw(vp, it) }
-    }
-
-    /** Direção do raio controlada pela posição da palma na imagem, sem suavização. */
-    private fun pointerDirection(palm: FloatArray, head: FloatArray): FloatArray {
-        val x = ((palm.getOrNull(0) ?: 0.5f) - 0.5f) * 1.8f
-        val y = (0.5f - (palm.getOrNull(1) ?: 0.5f)) * 1.35f
-        vec[0] = x; vec[1] = y; vec[2] = -1f; vec[3] = 0f
-        Matrix.multiplyMV(out, 0, head, 0, vec, 0)
-        val len = Math.sqrt((out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).toDouble()).toFloat().coerceAtLeast(1e-4f)
-        return floatArrayOf(out[0] / len, out[1] / len, out[2] / len)
-    }
-
-    /** Menu compacto preso à mão: + na esquerda (MR), − na direita (recentralizar). */
-    private fun drawHandMenu(handModel: FloatArray, plus: Boolean) {
-        System.arraycopy(handModel, 0, model, 0, 16)
-        Matrix.translateM(model, 0, 0f, 0.16f, -0.10f)
-        gl.box(vp, model, 0.16f, 0.16f, 0.025f, 0.035f, 0.055f, 0.09f, 0.96f)
-        val s = 0.045f
-        if (plus) {
-            val icon = floatArrayOf(-s, 0f, 0f, s, 0f, 0f, 0f, -s, 0f, 0f, s, 0f)
-            gl.lines(vp, model, icon, icon.size, 0.35f, 1f, 0.55f, 1f, 4f)
-        } else {
-            val icon = floatArrayOf(-s, 0f, 0f, s, 0f, 0f)
-            gl.lines(vp, model, icon, icon.size, 1f, 0.78f, 0.25f, 1f, 4f)
-        }
     }
 
     private fun axisLine(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
@@ -491,6 +515,17 @@ class VRRenderer : GLSurfaceView.Renderer {
         val mm = if (ctrl === left) modelL else modelR
         val px = mm[12]; val py = mm[13]; val pz = mm[14]
         System.arraycopy(mm, 0, model, 0, 16)
+        if (handMode) {
+            if (!p.positionValid) return
+            val pinch = p.buttons.pressed(JoyConButtons.ZL) || p.buttons.pressed(JoyConButtons.ZR)
+            val s = if (pinch) 0.045f else 0.032f
+            gl.box(vp, model, s, s, s, if (pinch) 1f else 0f, if (pinch) 0.9f else 0.9f, if (pinch) 0.2f else 1f, 1f)
+            // linha que sai da mão, na direção da pontaria (-Z do modelo)
+            line[0] = px; line[1] = py; line[2] = pz
+            line[3] = px - mm[8] * 3f; line[4] = py - mm[9] * 3f; line[5] = pz - mm[10] * 3f
+            gl.lines(vp, identity, line, 6, if (pinch) 1f else 0.0f, if (pinch) 0.9f else 0.9f, if (pinch) 0.2f else 1f, 0.95f, if (pinch) 5f else 3f)
+            return
+        }
         if (game.active) {
             game.drawSaber(gl, vp, model, if (ctrl === left) 0 else 1)
             return

@@ -31,9 +31,16 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
     @Volatile var landmarks: List<FloatArray> = emptyList()
         private set
     /** Gestos no mesmo quadro e na mesma ordem dos resultados do MediaPipe. */
-    @Volatile var gestureStates: List<HandGestureState> = emptyList()
         private set
     private var missAny = 0
+
+    /** Pontos (21 pares x,y normalizados) da mão esquerda/direita do USUÁRIO, na mesma decisão usada para os blobs. */
+    @Volatile var lmLeft: FloatArray? = null
+        private set
+    @Volatile var lmRight: FloatArray? = null
+        private set
+    private var curLmL: FloatArray? = null
+    private var curLmR: FloatArray? = null
 
     init {
         val base = BaseOptions.builder()
@@ -92,10 +99,8 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
         if (found.isNotEmpty()) {
             missAny = 0
             landmarks = found.map { pts -> FloatArray(42) { i -> if (i % 2 == 0) pts[i / 2].x() else pts[i / 2].y() } }
-            gestureStates = landmarks.map { HandGestureController.classify(it) }
         } else if (++missAny > 3) {
             landmarks = emptyList()
-            gestureStates = emptyList()
         }
         val raw = convert(result, frameRgba.cols(), frameRgba.rows())
         // suaviza o tremor e só solta a mão depois de alguns quadros sem detecção
@@ -103,6 +108,8 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
         missR = if (raw.second == null) missR + 1 else 0
         smL = smooth(smL, raw.first, missL)
         smR = smooth(smR, raw.second, missR)
+        lmLeft = if (curLmL != null) curLmL else if (missL <= 3) lmLeft else null
+        lmRight = if (curLmR != null) curLmR else if (missR <= 3) lmRight else null
         lastResult = Pair(smL, smR)
         return lastResult
     }
@@ -125,10 +132,11 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
     ): Pair<TrackedBlob?, TrackedBlob?> {
         var left: TrackedBlob? = null
         var right: TrackedBlob? = null
+        curLmL = null; curLmR = null
         val all = result.landmarks()
         val labels = result.handedness()
 
-        class Det(val blob: TrackedBlob, val labelLeft: Boolean?, val score: Float)
+        class Det(val blob: TrackedBlob, val labelLeft: Boolean?, val score: Float, val lm: FloatArray)
         val dets = ArrayList<Det>()
         for (i in all.indices) {
             val points = all[i]
@@ -161,7 +169,8 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
                     confidence = 0.82f,
                     physicalDiameterM = PALM_WIDTH_METERS
                 ),
-                labelLeft, cat?.score() ?: 0f
+                labelLeft, cat?.score() ?: 0f,
+                FloatArray(42) { k -> if (k % 2 == 0) points[k / 2].x() else points[k / 2].y() }
             )
         }
         // no máximo duas mãos
@@ -171,11 +180,12 @@ class HandTrackingEngine(context: Context) : AutoCloseable {
                 // com duas mãos, a posição na imagem decide (mais confiável que o rótulo)
                 val (a, b) = if (top[0].blob.xNorm <= top[1].blob.xNorm) Pair(top[0], top[1]) else Pair(top[1], top[0])
                 left = a.blob; right = b.blob
+                curLmL = a.lm; curLmR = b.lm
             }
             1 -> {
                 val d = top[0]
                 val isLeft = d.labelLeft ?: (d.blob.xNorm < 0.5f)
-                if (isLeft) left = d.blob else right = d.blob
+                if (isLeft) { left = d.blob; curLmL = d.lm } else { right = d.blob; curLmR = d.lm }
             }
         }
         return Pair(left, right)

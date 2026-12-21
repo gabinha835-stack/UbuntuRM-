@@ -60,6 +60,7 @@ import com.joyconxr.dock.apps.SaberApp
 import com.joyconxr.dock.apps.OnlineApp
 import com.joyconxr.dock.apps.HandsApp
 import com.joyconxr.vision.AuraFrame
+import com.joyconxr.vision.HandGestures
 import com.joyconxr.vision.AuraRenderer
 import com.joyconxr.dock.apps.FriendsApp
 import com.joyconxr.net.FriendsManager
@@ -132,8 +133,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var handBlobL: TrackedBlob? = null
     @Volatile private var handBlobR: TrackedBlob? = null
     @Volatile private var handTrackingEnabled = false
-    private var peaceGestureLatched = false
-    private var lastPeaceToggleMs = 0L
 
     private val engine = MotionTrackingEngine(CameraModel(65f, 640, 480, 0.10f))
     @Volatile private var camModel: CameraModel? = null
@@ -189,6 +188,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var handsAppOpen = false
     @Volatile private var auraOn = true
     private var handBeforeApp = false
+    private val gestures = HandGestures()
+    @Volatile private var handMode = false
+    @Volatile private var gesturesOn = true
+    private var handBeforeMode = false
     private var previewBmp: Bitmap? = null
     private var fovDeg = 65f
 
@@ -271,6 +274,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         onlineCfg.world = prefs.getBoolean("onlineWorld", false)
         antiDrift = prefs.getBoolean("antiDrift", true)
         auraOn = prefs.getBoolean("auraOn", true)
+        gesturesOn = prefs.getBoolean("gesturesOn", true)
         btManager = BluetoothManager(this)
         source = Source.values().getOrElse(prefs.getInt("source", 0)) { Source.NONE }
         forceDigital = prefs.getBoolean("forceDigital", false)
@@ -371,12 +375,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val nowMs = SystemClock.uptimeMillis()
             // sem quadro novo há 0,4 s: a última posição da câmera está velha, não use
             val camFresh = nowMs - lastFrameMs < 400L
-            val raw = engine.update(
-                nowMs,
-                if (handTrackingEnabled) null else sensorL?.state,
-                if (handTrackingEnabled) null else sensorR?.state,
-                if (camFresh) if (handTrackingEnabled) handBlobL else blobL else null,
-                if (camFresh) if (handTrackingEnabled) handBlobR else blobR else null
+            val raw = if (handMode) handModePoses(nowMs, camFresh) else engine.update(
+                nowMs, sensorL?.state, sensorR?.state,
+                if (camFresh) blobL ?: handBlobL else null,
+                if (camFresh) blobR ?: handBlobR else null
             )
             val poses = raw
             val merged = if (gamepad.connected && !handTrackingEnabled) Pair(
@@ -483,6 +485,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (!handTrackingEnabled) { handBlobL = null; handBlobR = null }
             b.text = if (handTrackingEnabled) "MÃO: ON" else "MÃO: OFF"
             if (handTracker == null) toast("MediaPipe não foi inicializado; use o rastreio por cor.")
+        }
+        cfg("Rastreio", "GESTOS: ${if (prefs.getBoolean("gesturesOn", true)) "ON" else "OFF"}") { b ->
+            gesturesOn = !gesturesOn && handTracker != null
+            prefs.edit().putBoolean("gesturesOn", gesturesOn).apply()
+            b.text = if (gesturesOn) "GESTOS: ON" else "GESTOS: OFF"
+            if (handTracker == null) toast("MediaPipe indisponível: sem gestos.")
         }
         cfg("Rastreio", "AURA: ${if (prefs.getBoolean("auraOn", true)) "ON" else "OFF"}") { b ->
             auraOn = !auraOn
@@ -832,7 +840,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
 
-        if (colorEnabled) {
+        if (colorEnabled && !handMode) {
             try {
                 blobL = trackerL.process(rgba)
                 blobR = trackerR.process(rgba)
@@ -847,58 +855,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             Math.hypot((bl.xNorm - br.xNorm).toDouble(), (bl.yNorm - br.yNorm).toDouble()) < 0.05) {
             if (bl.confidence >= br.confidence) blobR = null else blobL = null
         }
-        if (handTracker != null) {
+        val ht = handTracker
+        if (ht != null && (handTrackingEnabled || handMode || gesturesOn)) {
             try {
-                val hands = handTracker!!.process(rgba)
-                val gestureList = handTracker!!.gestureStates
-                val peaceNow = gestureList.any { it.peace }
-                val gestureTime = SystemClock.uptimeMillis()
-                if (peaceNow && !peaceGestureLatched && gestureTime - lastPeaceToggleMs > 700L) {
-                    handTrackingEnabled = !handTrackingEnabled
-                    colorEnabled = !handTrackingEnabled
-                    prefs.edit().putBoolean("colorEnabled", colorEnabled).apply()
-                    lastPeaceToggleMs = gestureTime
-                    toast(if (handTrackingEnabled) "Hand Tracking ativado; Color Tracking e entrada Joy-Con pausados." else "Modo Joy-Con + Color Tracking ativado.")
-                }
-                peaceGestureLatched = peaceNow
-
-                if (handTrackingEnabled) {
-                    handBlobL = hands.first
-                    handBlobR = hands.second
-                } else {
-                    handBlobL = null
-                    handBlobR = null
-                }
-
-                // Associa cada gesto à mão esquerda/direita pela posição da palma na imagem.
-                val orderedGestures = gestureList.sortedBy { it.palmX }
-                val gl = orderedGestures.getOrNull(0)
-                val gr = orderedGestures.getOrNull(1)
-                renderer.handPointerLeft = if (handTrackingEnabled && gl != null) floatArrayOf(gl.palmX, gl.palmY) else null
-                renderer.handPointerRight = if (handTrackingEnabled && gr != null) floatArrayOf(gr.palmX, gr.palmY) else null
-                renderer.handPinchLeft = handTrackingEnabled && gl?.pinch == true
-                renderer.handPinchRight = handTrackingEnabled && gr?.pinch == true
-                renderer.handMenuLeft = handTrackingEnabled && gl?.pistol == true
-                renderer.handMenuRight = handTrackingEnabled && gr?.pistol == true
+                val hands = ht.process(rgba)
+                val feed = handTrackingEnabled || handMode
+                handBlobL = if (feed) hands.first else null
+                handBlobR = if (feed) hands.second else null
+                val aspect = rgba.cols().toFloat() / rgba.rows()
+                if (gestures.update(ht.lmLeft, ht.lmRight, SystemClock.uptimeMillis(), aspect)) toggleHandMode()
+                renderer.menuL = handMode && gestures.pointUpL
+                renderer.menuR = handMode && gestures.pointUpR
             } catch (e: Throwable) {
-                android.util.Log.e("DaylyHandTracking", "Falha ao processar quadro do MediaPipe", e)
-                handTrackingEnabled = false
-                colorEnabled = true
-                prefs.edit().putBoolean("colorEnabled", true).apply()
+                handTrackingEnabled = false; gesturesOn = false; handMode = false; renderer.handMode = false
                 handBlobL = null
                 handBlobR = null
-                renderer.handPointerLeft = null
-                renderer.handPointerRight = null
-                renderer.handPinchLeft = false
-                renderer.handPinchRight = false
-                renderer.handMenuLeft = false
-                renderer.handMenuRight = false
                 val reason = e.message?.take(140)?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 toast("Hand Tracking falhou (" + e.javaClass.simpleName + "): " + reason)
             }
         } else {
             handBlobL = null
             handBlobR = null
+            renderer.menuL = false; renderer.menuR = false
         }
 
         val cm = CameraModel(fovDeg, rgba.cols(), rgba.rows(), calib.markerDiameterM)
@@ -936,6 +914,48 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         applyOnlineMode()
         onlineSession.start(onlineCfg)
         toast("Conectando à sala ${onlineCfg.room}…")
+    }
+
+    /** Sinal de paz: liga/desliga o modo mãos (só mãos; Joy-Cons e rastreio por cor ficam parados). */
+    private fun toggleHandMode() {
+        if (handTracker == null) return
+        handMode = !handMode
+        renderer.handMode = handMode
+        gestures.reset()
+        if (handMode) {
+            handBeforeMode = handTrackingEnabled
+            handTrackingEnabled = true
+            blobL = null; blobR = null
+            toast("✌ Modo mãos LIGADO: Joy-Cons e cor desligados. Aponte e faça pinça para clicar; 👆 abre o menu.")
+        } else {
+            handTrackingEnabled = handBeforeMode
+            if (!handTrackingEnabled) { handBlobL = null; handBlobR = null }
+            renderer.menuL = false; renderer.menuR = false
+            toast("✌ Modo mãos DESLIGADO: Joy-Cons e cor voltaram.")
+        }
+    }
+
+    /** Em modo mãos: posição vem da câmera; a linha sai do ombro passando pela mão; pinça = ZL/ZR. */
+    private fun handModePoses(nowMs: Long, camFresh: Boolean): Pair<HandPose, HandPose> {
+        val raw = engine.update(nowMs, null, null,
+            if (camFresh) handBlobL else null, if (camFresh) handBlobR else null)
+        fun conv(p: HandPose, side: Int, pinch: Boolean): HandPose {
+            if (!p.positionValid) return p.copy(buttons = JoyConButtons(0))
+            val sh = if (side == 0) Vec3(-0.17f, -0.20f, 0.05f) else Vec3(0.17f, -0.20f, 0.05f)
+            var dx = p.position.x - sh.x; var dy = p.position.y - sh.y; var dz = p.position.z - sh.z
+            val l = Math.sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat().coerceAtLeast(1e-4f)
+            dx /= l; dy /= l; dz /= l
+            // GL (x, y, z) -> IMU (x, -z, y): frente = +Y, cima = +Z
+            val ix = dx; val iy = -dz; val iz = dy
+            val yaw = Math.atan2((-ix).toDouble(), iy.toDouble()) / 2.0
+            val pitch = Math.asin(iz.toDouble().coerceIn(-1.0, 1.0)) / 2.0
+            val qz = Quaternion(Math.cos(yaw).toFloat(), 0f, 0f, Math.sin(yaw).toFloat())
+            val qx = Quaternion(Math.cos(pitch).toFloat(), Math.sin(pitch).toFloat(), 0f, 0f)
+            val bit = if (side == 0) JoyConButtons.ZL else JoyConButtons.ZR
+            return p.copy(orientation = qz * qx, orientationValid = true,
+                buttons = JoyConButtons(if (pinch) bit else 0))
+        }
+        return Pair(conv(raw.first, 0, gestures.pinchL), conv(raw.second, 1, gestures.pinchR))
     }
 
     private fun activityText(): String = when {
