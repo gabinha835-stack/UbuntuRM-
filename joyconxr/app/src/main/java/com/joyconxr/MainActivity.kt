@@ -143,6 +143,38 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var friends: FriendsManager
     private var touchPad: TouchControls? = null
     private var fullscreen = false
+    // mira dos controles virtuais na tela cheia (graus), controlada pelos analógicos
+    private val aimYaw = floatArrayOf(0f, 0f)
+    private val aimPitch = floatArrayOf(0f, 0f)
+    private var lastAimMs = 0L
+
+    private fun fullscreenPoses(): Pair<HandPose, HandPose> {
+        val now = SystemClock.uptimeMillis()
+        val dt = if (lastAimMs == 0L) 0.016f else ((now - lastAimMs) / 1000f).coerceIn(0f, 0.1f)
+        lastAimMs = now
+        val tp = touchPad
+        val st = arrayOf(
+            if (tp != null && tp.stickLeft != Pair(0f, 0f)) tp.stickLeft else gamepad.stickLeft(),
+            if (tp != null && tp.stickRight != Pair(0f, 0f)) tp.stickRight else gamepad.stickRight()
+        )
+        val btn = intArrayOf((tp?.maskLeft ?: 0) or gamepad.buttonsLeft().raw, (tp?.maskRight ?: 0) or gamepad.buttonsRight().raw)
+        fun pose(side: Int): HandPose {
+            aimYaw[side] = (aimYaw[side] - st[side].first * 70f * dt).coerceIn(-55f, 55f)      // direita = gira para a direita
+            aimPitch[side] = (aimPitch[side] + st[side].second * 55f * dt).coerceIn(-45f, 45f)
+            val hy = Math.toRadians(aimYaw[side].toDouble()) / 2.0
+            val hp = Math.toRadians(aimPitch[side].toDouble()) / 2.0
+            val qz = Quaternion(Math.cos(hy).toFloat(), 0f, 0f, Math.sin(hy).toFloat())
+            val qx = Quaternion(Math.cos(hp).toFloat(), Math.sin(hp).toFloat(), 0f, 0f)
+            return HandPose(
+                side = if (side == 0) JoyConSide.LEFT else JoyConSide.RIGHT,
+                orientation = qz * qx, orientationValid = true,
+                position = Vec3(if (side == 0) -0.18f else 0.18f, -0.22f, -0.45f), positionValid = true,
+                positionQuality = PositionQuality.HELD, anchor = Anchor.HEAD,
+                buttons = JoyConButtons(btn[side]), stick = st[side]
+            )
+        }
+        return Pair(pose(0), pose(1))
+    }
     private val onlineCfg = OnlineConfig()
     private var passMat: Mat? = null
     private var passSrc: Bitmap? = null
@@ -290,8 +322,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         applyStoredColors()
         applyStoredModels()
 
-        renderer.poseProvider = {
+        renderer.poseProvider = poseProvider@{
             camModel?.let { if (it != engine.camera) engine.camera = it }
+            if (fullscreen) {
+                val fp = fullscreenPoses()
+                lastPoses = fp
+                return@poseProvider fp
+            }
             val nowMs = SystemClock.uptimeMillis()
             // sem quadro novo há 0,4 s: a última posição da câmera está velha, não use
             val camFresh = nowMs - lastFrameMs < 400L
@@ -486,8 +523,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.stereo = false
         overlay.visibility = if (on) View.GONE else View.VISIBLE
         touchPad?.let { it.visibility = if (on) View.VISIBLE else View.GONE; if (!on) it.releaseAll() }
+        renderer.dpadMove = on
         if (on) {
-            toast("Tela cheia: botões na tela valem como Joy-Con. Toque em SAIR no topo para voltar.")
+            // sem câmera e sem giroscópio: cabeça parada olhando para frente, controles movidos pelos analógicos
+            try { cameraSource?.stop() } catch (_: Exception) {}
+            cameraSource = null
+            blobL = null; blobR = null
+            renderer.passthroughOn = false
+            sm.unregisterListener(this)
+            digitalGyro?.stop()
+            renderer.headRotation = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
+            for (i in 0..1) { aimYaw[i] = 0f; aimPitch[i] = 0f }
+            lastAimMs = 0L
+            toast("Tela cheia: analógico esq./dir. movem os Joy-Cons; D-pad anda no VR Chat. SAIR no topo.")
+        } else {
+            startHeadSensors()
+            if (onlineSession.state != OnlineSession.State.IDLE) applyOnlineMode()
+            else setBackground(prefs.getInt("bgMode", 1), persist = false)
+            if (renderer.bgMode != 2) startCamera()
         }
     }
 
@@ -682,6 +735,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     /** A câmera às vezes para de entregar quadros depois de um tempo (calor, outro app, erro do driver): reinicia. */
     private fun watchCamera() {
+        if (fullscreen) return
         val cs = cameraSource ?: return
         val now = SystemClock.uptimeMillis()
         if (now - lastFrameMs < 2500L || now - lastCamRestartMs < 6000L) return
@@ -1148,7 +1202,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         glView.onResume()
         friends.start()
         lastFrameMs = SystemClock.uptimeMillis()
-        startHeadSensors()
+        if (!fullscreen) startHeadSensors()
         gamepad.start()
         ui.post(hudTick)
     }

@@ -69,10 +69,17 @@ class VRRenderer : GLSurfaceView.Renderer {
             field = v
         }
 
+    /** Tela cheia: os analógicos movem os controles, então o D-pad esquerdo anda. */
+    @Volatile var dpadMove = false
+
     private fun locomote(l: HandPose, r: HandPose, head: FloatArray, dt: Float) {
-        val sx = l.stick.first; val sy = l.stick.second
+        val sx: Float; val sy: Float
+        if (dpadMove) {
+            sx = (if (l.buttons.pressed(JoyConButtons.RIGHT)) 1f else 0f) - (if (l.buttons.pressed(JoyConButtons.LEFT)) 1f else 0f)
+            sy = (if (l.buttons.pressed(JoyConButtons.UP)) 1f else 0f) - (if (l.buttons.pressed(JoyConButtons.DOWN)) 1f else 0f)
+        } else { sx = l.stick.first; sy = l.stick.second }
         // Joy-Con avulso espelhado manda o mesmo analógico nos dois lados: só anda; gira com L/R
-        val mirrored = l.stick == r.stick
+        val mirrored = dpadMove || l.stick == r.stick
         var turn = 0
         if (!mirrored) { if (r.stick.first > 0.7f) turn = 1 else if (r.stick.first < -0.7f) turn = -1 }
         if (l.buttons.pressed(JoyConButtons.L) || r.buttons.pressed(JoyConButtons.L)) turn = -1
