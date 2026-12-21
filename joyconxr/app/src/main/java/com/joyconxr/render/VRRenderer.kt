@@ -260,6 +260,9 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         if (worldMode && poses != null && d?.visible != true && !game.active) locomote(poses.first, poses.second, head, frameDt)
         game.update(frameDt, d?.visible == true, modelL, modelR)
+        dockR.handDirectionLeft = handPointerLeft?.let { pointerDirection(it, head) }
+        dockR.handDirectionRight = handPointerRight?.let { pointerDirection(it, head) }
+
         if (handPinchLeft && !previousPinchLeft && handMenuLeft) onPlusClick?.invoke()
         if (handPinchRight && !previousPinchRight && handMenuRight) onMinusHold?.invoke()
         previousPinchLeft = handPinchLeft
@@ -416,28 +419,19 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         drawHand(left)
         drawHand(right)
-        handPointerLeft?.let { drawHandPointer(modelL, it, head) }
-        handPointerRight?.let { drawHandPointer(modelR, it, head) }
         if (handMenuLeft) drawHandMenu(modelL, true)
         if (handMenuRight) drawHandMenu(modelR, false)
         dock?.let { dockR.draw(vp, it) }
     }
 
-    /**
-     * Ponteiro rigidamente preso à palma. A posição da mão na imagem determina
-     * a direção; não exige extensão do indicador nem adiciona amortecimento.
-     */
-    private fun drawHandPointer(handModel: FloatArray, palm: FloatArray, head: FloatArray) {
+    /** Direção do raio controlada pela posição da palma na imagem, sem suavização. */
+    private fun pointerDirection(palm: FloatArray, head: FloatArray): FloatArray {
         val x = ((palm.getOrNull(0) ?: 0.5f) - 0.5f) * 1.8f
         val y = (0.5f - (palm.getOrNull(1) ?: 0.5f)) * 1.35f
         vec[0] = x; vec[1] = y; vec[2] = -1f; vec[3] = 0f
         Matrix.multiplyMV(out, 0, head, 0, vec, 0)
         val len = Math.sqrt((out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).toDouble()).toFloat().coerceAtLeast(1e-4f)
-        val dx = out[0] / len; val dy = out[1] / len; val dz = out[2] / len
-        val ox = handModel[12]; val oy = handModel[13]; val oz = handModel[14]
-        line[0] = ox; line[1] = oy; line[2] = oz
-        line[3] = ox + dx * 2.4f; line[4] = oy + dy * 2.4f; line[5] = oz + dz * 2.4f
-        gl.lines(vp, identity, line, 6, 0.25f, 0.95f, 1f, 1f, 3f)
+        return floatArrayOf(out[0] / len, out[1] / len, out[2] / len)
     }
 
     /** Menu compacto preso à mão: + na esquerda (MR), − na direita (recentralizar). */
