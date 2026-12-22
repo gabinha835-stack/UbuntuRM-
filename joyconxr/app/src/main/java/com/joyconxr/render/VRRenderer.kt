@@ -399,16 +399,19 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var recMs = 0L
     @Volatile var recOn = false
     private var recorder: SceneRecorder? = null
+    @Volatile var recMuted = false
+    @Volatile var recHasAudio = false
 
     private fun handleRecording(head: FloatArray) {
         val req = recReq
         if (req == 1 && recorder == null) {
             recReq = 0
             val r = recorderFactory?.invoke()
-            if (r != null && r.start()) { recorder = r; recOn = true; onRecEvent?.invoke("Gravando em 16:9 (sem áudio).") }
+            if (r != null && r.start()) { recorder = r; recOn = true; recHasAudio = r.hasAudio; onRecEvent?.invoke(if (r.hasAudio) "Gravando em 16:9 com microfone." else "Gravando em 16:9 (sem áudio).") }
             else { recOn = false; onRecEvent?.invoke("Não consegui iniciar a gravação: " + (r?.error ?: "sem gravador")) }
         }
         val r = recorder ?: run { if (req == 2) recReq = 0; return }
+        r.muted = recMuted
         if (r.due()) {
             r.frame {
                 GLES20.glViewport(0, 0, r.width, r.height)

@@ -377,7 +377,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 BodyApp({ bodyOn }, { bodyCode() }, bodyLink, bodyState, { latestBody },
                     { setBodyOn(!bodyOn) }, { newBodyCode() }, { copyBodyCode() },
                     { bodyArms }, { setBodyArms(!bodyArms) }, { bodyCalNeeded = true; toast("Calibrando: fique de frente para o celular 2, olhando para a frente.") }),
-                RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { toggleRecording() }),
+                RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { micOn }, { toggleMic() }, { toggleRecording() }),
                 PongApp(),
                 AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
                 StoreApp(catalog, { id -> dock?.appById(id)?.name ?: id }, { id -> dock?.appById(id)?.iconColor ?: 0xFF475569.toInt() },
@@ -396,7 +396,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
         bodyArms = prefs.getBoolean("bodyArms", true)
         if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
-        renderer.recorderFactory = { SceneRecorder(applicationContext) }
+        renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission()) }
+        micOn = prefs.getBoolean("recMic", true); renderer.recMuted = !micOn
         renderer.onRecEvent = { m -> recMsg = m; toast(m) }
         renderer.onPlusClick = {
             runOnUiThread {
@@ -1044,8 +1045,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if ((prefs.getString("vrmFile", "") ?: "") == name) selectVrm("") else vrmStatus = "Removido."
     }
 
+    @Volatile private var micOn = true
+    private fun hasMicPermission() = ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Liga/desliga o microfone da gravação (vale também durante a gravação: o áudio fica mudo). */
+    private fun toggleMic() {
+        micOn = !micOn
+        prefs.edit().putBoolean("recMic", micOn).apply()
+        renderer.recMuted = !micOn
+        toast(if (micOn && renderer.recOn && !renderer.recHasAudio) "Esta gravação começou sem microfone; ele vale a partir da próxima."
+              else if (micOn) "Microfone ligado." else "Microfone desligado.")
+    }
+
+    private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) toast("Sem permissão do microfone: gravando sem áudio.")
+        renderer.recReq = 1
+    }
+
     private fun toggleRecording() {
-        if (renderer.recOn) renderer.recReq = 2 else renderer.recReq = 1
+        if (renderer.recOn) { renderer.recReq = 2; return }
+        if (micOn && !hasMicPermission()) runOnUiThread { micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO) }
+        else renderer.recReq = 1
     }
 
     private var backupPw = ""

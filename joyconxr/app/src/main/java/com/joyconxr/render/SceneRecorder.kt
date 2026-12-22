@@ -16,13 +16,17 @@ import android.opengl.GLES20
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import java.nio.ByteBuffer
 
 /**
  * Grava a cena em 16:9 (1280x720, 30 fps, H.264, sem áudio) renderizando uma segunda vez, em mono, a partir da cabeça.
  * Tudo roda na thread do GL: [start] precisa ser chamado com o contexto do GLSurfaceView atual, porque o contexto de
  * gravação é criado compartilhando texturas e programas com ele. O arquivo vai para Filmes/Dayly.
  */
-class SceneRecorder(private val ctx: Context, val width: Int = 1280, val height: Int = 720, private val fps: Int = 30) {
+class SceneRecorder(private val ctx: Context, private val wantAudio: Boolean = false, val width: Int = 1280, val height: Int = 720, private val fps: Int = 30) {
 
     private var dpy: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglCtx: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -32,7 +36,19 @@ class SceneRecorder(private val ctx: Context, val width: Int = 1280, val height:
     private var pfd: ParcelFileDescriptor? = null
     private var uri: android.net.Uri? = null
     private var track = -1
+    private var audioTrack = -1
     private var muxStarted = false
+    private val muxLock = Any()
+    private class Pending(val audio: Boolean, val data: ByteBuffer, val info: MediaCodec.BufferInfo)
+    private val pending = ArrayList<Pending>()
+    /** Há faixa de áudio neste vídeo? (microfone liberado e iniciado) */
+    @Volatile var hasAudio = false; private set
+    /** Microfone mudo: continua gravando a faixa, mas com silêncio. */
+    @Volatile var muted = false
+    private var audioRec: AudioRecord? = null
+    private var audioEnc: MediaCodec? = null
+    private var audioThread: Thread? = null
+    @Volatile private var audioRun = false
     private var startNs = 0L
     private var lastNs = 0L
     private val info = MediaCodec.BufferInfo()
@@ -85,12 +101,121 @@ class SceneRecorder(private val ctx: Context, val width: Int = 1280, val height:
             if (p == null) { error = "Não consegui abrir o arquivo."; release(); return false }
             pfd = p
             muxer = MediaMuxer(p.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (wantAudio) hasAudio = setupAudio()
             enc.start()
             startNs = System.nanoTime()
+            if (hasAudio) startAudioThread()
             return true
         } catch (e: Throwable) {
             error = e.javaClass.simpleName + ": " + (e.message ?: "")
             release(); return false
+        }
+    }
+
+    // ------------------------------------------------------------------ áudio (microfone -> AAC)
+    private val SR = 44100
+
+    private fun setupAudio(): Boolean {
+        return try {
+            val min = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (min <= 0) return false
+            val rec = AudioRecord(MediaRecorder.AudioSource.MIC, SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 4)
+            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return false }
+            val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SR, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            }
+            val e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            e.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            audioRec = rec; audioEnc = e
+            true
+        } catch (_: Throwable) { try { audioRec?.release() } catch (_: Throwable) {}; audioRec = null; audioEnc = null; false }
+    }
+
+    private fun startAudioThread() {
+        val rec = audioRec ?: return; val enc = audioEnc ?: return
+        audioRun = true
+        audioThread = Thread({
+            val ainfo = MediaCodec.BufferInfo()
+            val buf = ByteArray(2048)
+            var samples = 0L
+            try {
+                enc.start(); rec.startRecording()
+                var eosSent = false
+                while (true) {
+                    val running = audioRun
+                    if (running || !eosSent) {
+                        val ii = enc.dequeueInputBuffer(10_000L)
+                        if (ii >= 0) {
+                            val ib = enc.getInputBuffer(ii)!!
+                            ib.clear()
+                            val ptsUs = samples * 1_000_000L / SR
+                            if (running) {
+                                val n = rec.read(buf, 0, buf.size)
+                                if (n > 0) {
+                                    if (muted) java.util.Arrays.fill(buf, 0, n, 0)
+                                    ib.put(buf, 0, n)
+                                    enc.queueInputBuffer(ii, 0, n, ptsUs, 0)
+                                    samples += n / 2
+                                } else enc.queueInputBuffer(ii, 0, 0, ptsUs, 0)
+                            } else {
+                                enc.queueInputBuffer(ii, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eosSent = true
+                            }
+                        }
+                    }
+                    var out = true
+                    while (out) {
+                        val oi = enc.dequeueOutputBuffer(ainfo, 0L)
+                        when {
+                            oi == MediaCodec.INFO_TRY_AGAIN_LATER -> out = false
+                            oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> synchronized(muxLock) {
+                                if (audioTrack < 0) { audioTrack = muxer!!.addTrack(enc.outputFormat); maybeStartMux() }
+                            }
+                            oi >= 0 -> {
+                                val ob = enc.getOutputBuffer(oi)
+                                if (ob != null && ainfo.size > 0 && (ainfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                    ob.position(ainfo.offset); ob.limit(ainfo.offset + ainfo.size)
+                                    writeSample(true, ob, ainfo)
+                                }
+                                enc.releaseOutputBuffer(oi, false)
+                                if ((ainfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return@Thread
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }, "rec-audio").apply { isDaemon = true; start() }
+    }
+
+    private fun stopAudio() {
+        audioRun = false
+        try { audioThread?.join(2500) } catch (_: Throwable) {}
+        audioThread = null
+        try { audioRec?.stop() } catch (_: Throwable) {}
+        try { audioRec?.release() } catch (_: Throwable) {}
+        try { audioEnc?.stop() } catch (_: Throwable) {}
+        try { audioEnc?.release() } catch (_: Throwable) {}
+        audioRec = null; audioEnc = null
+    }
+
+    /** Inicia o muxer quando todas as faixas esperadas já existem e descarrega o que ficou esperando. */
+    private fun maybeStartMux() {
+        if (muxStarted || track < 0 || (hasAudio && audioTrack < 0)) return
+        muxer!!.start(); muxStarted = true
+        for (p in pending) muxer!!.writeSampleData(if (p.audio) audioTrack else track, p.data, p.info)
+        pending.clear()
+    }
+
+    private fun writeSample(audio: Boolean, buf: ByteBuffer, info: MediaCodec.BufferInfo) {
+        synchronized(muxLock) {
+            val mux = muxer ?: return
+            if (muxStarted) { mux.writeSampleData(if (audio) audioTrack else track, buf, info); return }
+            if (pending.size > 900) return
+            val copy = ByteBuffer.allocate(info.size).also { it.put(buf); it.flip() }
+            val bi = MediaCodec.BufferInfo().also { it.set(0, info.size, info.presentationTimeUs, info.flags) }
+            pending.add(Pending(audio, copy, bi))
         }
     }
 
@@ -137,13 +262,13 @@ class SceneRecorder(private val ctx: Context, val width: Int = 1280, val height:
             when {
                 i == MediaCodec.INFO_TRY_AGAIN_LATER -> { if (!end) break }
                 i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (!muxStarted) { track = mux.addTrack(enc.outputFormat); mux.start(); muxStarted = true }
+                    synchronized(muxLock) { if (track < 0) { track = mux.addTrack(enc.outputFormat); maybeStartMux() } }
                 }
                 i >= 0 -> {
                     val buf = enc.getOutputBuffer(i)
-                    if (buf != null && info.size > 0 && muxStarted && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                    if (buf != null && info.size > 0 && track >= 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                         buf.position(info.offset); buf.limit(info.offset + info.size)
-                        mux.writeSampleData(track, buf, info)
+                        writeSample(false, buf, info)
                     }
                     enc.releaseOutputBuffer(i, false)
                     if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
@@ -155,6 +280,7 @@ class SceneRecorder(private val ctx: Context, val width: Int = 1280, val height:
     /** Finaliza o MP4 e o publica em Filmes/Dayly. Devolve true se há vídeo gravado. */
     fun stop(): Boolean {
         val ok = active && frames > 0
+        stopAudio()
         try { drain(true) } catch (_: Throwable) {}
         try { if (muxStarted) muxer?.stop() } catch (_: Throwable) {}
         release()
@@ -169,6 +295,7 @@ class SceneRecorder(private val ctx: Context, val width: Int = 1280, val height:
     }
 
     private fun release() {
+        stopAudio()
         try { codec?.stop() } catch (_: Throwable) {}
         try { codec?.release() } catch (_: Throwable) {}
         codec = null
