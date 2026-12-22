@@ -23,6 +23,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+
+    // Assinatura fixa (CI): usa a chave dos Secrets quando existir; senão, a chave de debug padrão.
+    val ksPath = System.getenv("DAYLY_KEYSTORE")
+    if (ksPath != null && file(ksPath).exists()) {
+        signingConfigs {
+            create("dayly") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("DAYLY_KS_PASS")
+                keyAlias = System.getenv("DAYLY_KEY_ALIAS") ?: "dayly"
+                keyPassword = System.getenv("DAYLY_KS_PASS")
+            }
+        }
+        buildTypes {
+            getByName("debug") { signingConfig = signingConfigs.getByName("dayly") }
+            getByName("release") { signingConfig = signingConfigs.getByName("dayly") }
+        }
+    }
     sourceSets { getByName("main") { java.srcDir("../shared/java") } }
 }
 

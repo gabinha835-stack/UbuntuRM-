@@ -31,6 +31,22 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Preparar chave de assinatura (se cadastrada nos Secrets)
+        env:
+          KS_B64: ${{ secrets.DAYLY_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.DAYLY_KS_PASS }}
+          KS_ALIAS: ${{ secrets.DAYLY_KEY_ALIAS }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/dayly.jks"
+            echo "DAYLY_KEYSTORE=$RUNNER_TEMP/dayly.jks" >> "$GITHUB_ENV"
+            echo "DAYLY_KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "DAYLY_KEY_ALIAS=${KS_ALIAS:-dayly}" >> "$GITHUB_ENV"
+            echo "Assinando com a chave fixa do Dayly."
+          else
+            echo "Sem chave nos Secrets: usando a chave de debug padrão."
+          fi
+
       - name: Build Dayly APK
         run: gradle assembleDebug --stacktrace
 

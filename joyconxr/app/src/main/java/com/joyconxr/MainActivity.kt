@@ -72,6 +72,7 @@ import com.joyconxr.net.BodyLink
 import com.joyconxr.dock.apps.AvatarsApp
 import com.joyconxr.render.VrmModel
 import com.joyconxr.dock.apps.RecorderApp
+import com.joyconxr.dock.apps.AboutApp
 import com.joyconxr.render.SceneRecorder
 import com.joyconxr.dock.apps.StoreApp
 import com.joyconxr.dock.apps.AccountApp
@@ -385,7 +386,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 AccountApp(accounts, { showAccountDialog(false) }, { showAccountDialog(true) },
                     { accounts.saveProfile(); toast("Perfil salvo.") }, { accountLogout() }, { accountDelete() },
                     { backupExport() }, { backupImport() }),
-                TutorialApp({ a -> tutorialAction(a) }, { finishTutorial() })
+                TutorialApp({ a -> tutorialAction(a) }, { finishTutorial() }),
+                AboutApp(appVersion(), { diagnosticLines() }, { t -> copyText("Diagnóstico do Dayly", t) })
             ) + catalog.dynamicApps(),
             ui
         )
@@ -1067,6 +1069,31 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) toast("Sem permissão do microfone: gravando sem áudio.")
         renderer.recReq = 1
+    }
+
+    private fun appVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (_: Throwable) { "?" }
+
+    private fun copyText(label: String, text: String) = runOnUiThread {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        toast("Copiado.")
+    }
+
+    /** Linhas do diagnóstico (aparelho, sensores, rastreio, rede) para o testador copiar e enviar. */
+    private fun diagnosticLines(): List<String> {
+        val out = ArrayList<String>()
+        out += "Dayly ${appVersion()} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})"
+        out += "Aparelho: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · ABI ${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}"
+        fun has(t: Int) = if (sm.getDefaultSensor(t) != null) "sim" else "não"
+        out += "Sensores: giroscópio ${has(android.hardware.Sensor.TYPE_GYROSCOPE)}, acelerômetro ${has(android.hardware.Sensor.TYPE_ACCELEROMETER)}, bússola ${has(android.hardware.Sensor.TYPE_MAGNETIC_FIELD)}"
+        out += "Cabeça: $headMode · $headHz Hz · tela cheia: ${if (renderer.stereo) "VR Box" else "mono"}"
+        out += "Controles Bluetooth: ESQ ${if (gamepad.leftPresent) "ok" else "—"} · DIR ${if (gamepad.rightPresent) "ok" else "—"} · último: ${gamepad.lastEvent}"
+        out += "Rastreio: cor ${if (colorEnabled) "on" else "off"} · mãos ${if (handTracker != null) "disponível" else "indisponível"} · OpenCV ${if (openCvOk) "ok" else "falhou"}"
+        out += "Shizuku: ${ShizukuHelper.status()}"
+        out += "Corpo: ${if (bodyOn) "ligado" else "desligado"} · ${bodyLink.status} · quadros ${bodyLink.framesIn} · " + (if (bodyLink.lanActive()) "LAN direta" else "via broker") + " · ${bodyState.fps} FPS"
+        out += "Gravador: " + (if (renderer.recOn) "gravando" else "parado") + " · microfone " + (if (micOn) "on" else "off")
+        out += "Fundo: ${bgNames.getOrNull(renderer.bgMode) ?: renderer.bgMode} · modo jogo ${if (renderer.autoGameMode) "on" else "off"}"
+        return out
     }
 
     private fun toggleRecording() {

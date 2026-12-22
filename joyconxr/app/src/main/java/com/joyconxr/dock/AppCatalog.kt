@@ -25,6 +25,7 @@ class AppCatalog(
         AppMeta("settings", "Todos os botões de configuração.", "Sistema", false),
         AppMeta("account", "Conta local e perfis salvos.", "Sistema", false),
         AppMeta("tutorial", "Passo a passo e calibração.", "Sistema", false),
+        AppMeta("about", "Créditos, licenças e diagnóstico para copiar.", "Sistema", false),
         AppMeta("models", "Troca o modelo 3D dos controles.", "Controles", true),
         AppMeta("colors", "Cor dos Joy-Cons para o rastreio.", "Controles", true),
         AppMeta("hands", "Câmera com aura neon nas mãos.", "Controles", true),
