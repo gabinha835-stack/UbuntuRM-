@@ -37,15 +37,19 @@ dependencies {
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
 }
 
-// Modelo oficial de pose (versão "full": mais preciso que o "lite"; ~9 MB)
-val poseModel = layout.projectDirectory.file("src/main/assets/pose_landmarker_full.task")
+// Modelos oficiais de pose: "lite" (rápido, padrão) e "full" (mais preciso, mais lento)
+val poseModels = listOf("lite", "full")
 val downloadPoseModel by tasks.registering {
-    outputs.file(poseModel)
+    val files = poseModels.map { layout.projectDirectory.file("src/main/assets/pose_landmarker_$it.task") }
+    outputs.files(files)
     doLast {
-        if (!poseModel.asFile.exists()) {
-            poseModel.asFile.parentFile.mkdirs()
-            URL("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task").openStream().use { i ->
-                poseModel.asFile.outputStream().use { o -> i.copyTo(o) }
+        poseModels.forEachIndexed { n, name ->
+            val dst = files[n].asFile
+            if (!dst.exists()) {
+                dst.parentFile.mkdirs()
+                URL("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_$name/float16/latest/pose_landmarker_$name.task").openStream().use { i ->
+                    dst.outputStream().use { o -> i.copyTo(o) }
+                }
             }
         }
     }

@@ -64,6 +64,13 @@ class BodyActivity : AppCompatActivity() {
     @Volatile private var lastImgW = 480
     @Volatile private var lastImgH = 640
     @Volatile private var poseSeen = false
+    /** Rotação extra (graus, horário) somada à que o CameraX informa; corrige telas/janelas em que ele erra 90°. */
+    @Volatile private var extraRot = 0
+    private var wrongCount = 0
+    private var rotCooldownMs = 0L
+    private var useLite = true
+    private lateinit var modelBtn: Button
+    private fun rotKey() = if (front) "rot_front" else "rot_back"
 
     private lateinit var prefs: android.content.SharedPreferences
     private var firstFrameLogged = false
@@ -103,14 +110,21 @@ class BodyActivity : AppCompatActivity() {
         }
         startBtn = Button(this).apply { text = "INICIAR" }
         val flip = Button(this).apply { text = "TROCAR CÂMERA" }
+        val rotBtn = Button(this).apply { text = "GIRAR 90°" }
+        useLite = prefs.getBoolean("lite", true)
+        extraRot = prefs.getInt(rotKey(), 0)
+        modelBtn = Button(this).apply { text = if (useLite) "MODELO: LEVE" else "MODELO: COMPLETO" }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(startBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(flip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(rotBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row2.addView(modelBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val tip = TextView(this).apply {
             setTextColor(0xFFB8C4E0.toInt()); textSize = 12f
             text = "Apoie o celular parado a 2–3 m, em pé, mostrando o corpo todo de frente. Boa iluminação."
         }
-        panel.addView(status); panel.addView(codeBox); panel.addView(row); panel.addView(tip)
+        panel.addView(status); panel.addView(codeBox); panel.addView(row); panel.addView(row2); panel.addView(tip)
         root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
         if (lastCrash != null || diedSilently) {
@@ -131,7 +145,18 @@ class BodyActivity : AppCompatActivity() {
             prefs.edit().putString("code", c).apply()
             link.start(c); sending = true; startBtn.text = "PARAR"
         }
-        flip.setOnClickListener { front = !front; bindCamera() }
+        flip.setOnClickListener { front = !front; extraRot = prefs.getInt(rotKey(), 0); wrongCount = 0; bindCamera() }
+        rotBtn.setOnClickListener {
+            extraRot = (extraRot + 90) % 360; prefs.edit().putInt(rotKey(), extraRot).apply(); wrongCount = 0
+            status.text = "Rotação extra: $extraRot°"
+        }
+        modelBtn.setOnClickListener {
+            useLite = !useLite; prefs.edit().putBoolean("lite", useLite).apply()
+            modelBtn.text = if (useLite) "MODELO: LEVE" else "MODELO: COMPLETO"
+            try { landmarker?.close() } catch (_: Throwable) {}
+            landmarker = null
+            createLandmarker()
+        }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startAll()
         else ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
@@ -154,9 +179,15 @@ class BodyActivity : AppCompatActivity() {
     }
 
     private fun startAll() {
+        createLandmarker()
+        stage("ligando câmera")
+        bindCamera()
+    }
+
+    private fun createLandmarker() {
         stage("criando MediaPipe Pose")
         try {
-            val base = BaseOptions.builder().setModelAssetPath("pose_landmarker_full.task").build()
+            val base = BaseOptions.builder().setModelAssetPath(if (useLite) "pose_landmarker_lite.task" else "pose_landmarker_full.task").build()
             val opts = PoseLandmarker.PoseLandmarkerOptions.builder()
                 .setBaseOptions(base)
                 .setRunningMode(RunningMode.LIVE_STREAM)
@@ -169,10 +200,8 @@ class BodyActivity : AppCompatActivity() {
                 .build()
             landmarker = PoseLandmarker.createFromOptions(this, opts)
         } catch (e: Throwable) {
-            status.text = "Não consegui iniciar o MediaPipe Pose: ${e.message}"; return
+            status.text = "Não consegui iniciar o MediaPipe Pose: ${e.message}"
         }
-        stage("ligando câmera")
-        bindCamera()
     }
 
     private fun bindCamera() {
@@ -197,7 +226,7 @@ class BodyActivity : AppCompatActivity() {
         try {
             val lm = landmarker ?: return
             if (!firstFrameLogged) { firstFrameLogged = true; stage("primeiro quadro da câmera") }
-            val rot = img.imageInfo.rotationDegrees
+            val rot = (img.imageInfo.rotationDegrees + extraRot) % 360
             val bmp = img.toBitmap()
             lastImgW = if (rot % 180 == 0) img.width else img.height
             lastImgH = if (rot % 180 == 0) img.height else img.width
@@ -217,6 +246,7 @@ class BodyActivity : AppCompatActivity() {
         val wl = r.worldLandmarks().firstOrNull()
         if (lms == null || wl == null || lms.size < BodyFrame.N || wl.size < BodyFrame.N) { poseSeen = false; overlay.set(null, lastImgW, lastImgH, front); return }
         poseSeen = true
+        checkUpright(lms)
         val pts = FloatArray(BodyFrame.N * 2) { if (it % 2 == 0) lms[it / 2].x() else lms[it / 2].y() }
         overlay.set(pts, lastImgW, lastImgH, front)
         fpsCount++
@@ -231,6 +261,31 @@ class BodyActivity : AppCompatActivity() {
             frame.vis[k] = lms[k].visibility().orElse(0f)
         }
         link.send(frame)
+    }
+
+    /**
+     * Confere se o tronco está na vertical (ombros acima dos quadris). Se aparece deitado/de cabeça para baixo por
+     * vários quadros seguidos, a rotação está errada: soma a correção (múltiplo de 90°) e guarda.
+     */
+    private fun checkUpright(lms: List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>) {
+        fun v(i: Int) = lms[i].visibility().orElse(0f)
+        if (v(11) < 0.5f || v(12) < 0.5f || v(23) < 0.5f || v(24) < 0.5f) return
+        val w = lastImgW.toFloat(); val h = lastImgH.toFloat()
+        val ux = ((lms[11].x() + lms[12].x()) / 2f - (lms[23].x() + lms[24].x()) / 2f) * w
+        val uy = -((lms[11].y() + lms[12].y()) / 2f - (lms[23].y() + lms[24].y()) / 2f) * h
+        val theta = Math.toDegrees(Math.atan2(uy.toDouble(), ux.toDouble())).toFloat()
+        var d = theta - 90f
+        while (d > 180f) d -= 360f; while (d < -180f) d += 360f
+        val snapped = Math.round(d / 90f) * 90
+        val now = System.currentTimeMillis()
+        if (snapped == 0 || Math.abs(d - snapped) > 35f) { wrongCount = 0; return }
+        if (now < rotCooldownMs) return
+        if (++wrongCount >= 10) {
+            extraRot = ((extraRot + snapped) % 360 + 360) % 360
+            prefs.edit().putInt(rotKey(), extraRot).apply()
+            wrongCount = 0; rotCooldownMs = now + 2000
+            runOnUiThread { status.text = "Rotação ajustada automaticamente ($extraRot°)" }
+        }
     }
 
     override fun onDestroy() {
