@@ -24,9 +24,17 @@ class MqttLite(
 
     /** Conecta de forma síncrona (chamar fora da thread principal). Lança exceção se falhar. */
     fun connect(): Unit {
-        val s = Socket()
+        // Resolve todos os endereços e tenta IPv4 primeiro: redes com IPv6 quebrado recusam a conexão no primeiro endereço
+        val addrs = java.net.InetAddress.getAllByName(host).sortedBy { if (it is java.net.Inet4Address) 0 else 1 }
+        var s: Socket? = null
+        var lastErr: Exception? = null
+        for (a in addrs) {
+            val t = Socket()
+            try { t.connect(InetSocketAddress(a, port), 5000); s = t; break }
+            catch (e: Exception) { lastErr = e; try { t.close() } catch (_: Exception) {} }
+        }
+        if (s == null) throw lastErr ?: java.io.IOException("sem endereço para $host")
         s.tcpNoDelay = true
-        s.connect(InetSocketAddress(host, port), 6000)
         s.soTimeout = 45000
         socket = s
         out = s.getOutputStream()
