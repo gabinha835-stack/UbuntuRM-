@@ -375,7 +375,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { try { vrmPicker.launch(arrayOf("*/*")) } catch (_: Throwable) { toast("Não consegui abrir o seletor de arquivos.") } },
                     { n -> selectVrm(n) }, { n -> removeVrm(n) }),
                 BodyApp({ bodyOn }, { bodyCode() }, bodyLink, bodyState, { latestBody },
-                    { setBodyOn(!bodyOn) }, { newBodyCode() }, { copyBodyCode() }),
+                    { setBodyOn(!bodyOn) }, { newBodyCode() }, { copyBodyCode() },
+                    { bodyArms }, { setBodyArms(!bodyArms) }, { bodyCalNeeded = true; toast("Calibrando: fique de frente para o celular 2, olhando para a frente.") }),
                 RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { toggleRecording() }),
                 PongApp(),
                 AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
@@ -393,6 +394,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (!prefs.getBoolean("tutorialDone", false)) { dk.visible = true; dk.openId("tutorial") }
         renderer.dock = dk
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
+        bodyArms = prefs.getBoolean("bodyArms", true)
         if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
         renderer.recorderFactory = { SceneRecorder(applicationContext) }
         renderer.onRecEvent = { m -> recMsg = m; toast(m) }
@@ -418,7 +420,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val nowMs = SystemClock.uptimeMillis()
             // sem quadro novo há 0,4 s: a última posição da câmera está velha, não use
             val camFresh = nowMs - lastFrameMs < 400L
-            val raw = if (handMode) handModePoses(nowMs, camFresh) else engine.update(
+            val raw = bodyArmPoses() ?: if (handMode) handModePoses(nowMs, camFresh) else engine.update(
                 nowMs, sensorL?.state, sensorR?.state,
                 if (camFresh) blobL ?: handBlobL else null,
                 if (camFresh) blobR ?: handBlobR else null
@@ -910,6 +912,48 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val bodyState = BodyState()
     @Volatile private var latestBody: BodyFrame? = null
     @Volatile private var bodyOn = false
+    /** Braços do rastreio de corpo viram os controles (sem cor/giroscópio do controle). */
+    @Volatile private var bodyArms = true
+    @Volatile private var bodyCalNeeded = true
+    @Volatile private var bodyYawOff = 0f
+
+    private fun bodyArmsActive() = bodyOn && bodyArms && bodyState.active()
+
+    /** Poses dos controles a partir dos braços. Nulo se o corpo não está chegando. */
+    private fun bodyArmPoses(): Pair<HandPose, HandPose>? {
+        if (!bodyArmsActive()) return null
+        val hm = renderer.headRotation
+        if (bodyCalNeeded) {
+            bodyYawOff = Math.toDegrees(Math.atan2(hm[8].toDouble(), hm[10].toDouble())).toFloat() - bodyState.hipsYawDeg
+            bodyCalNeeded = false
+        }
+        val th = Math.toRadians(bodyYawOff.toDouble())
+        val c = Math.cos(th).toFloat(); val sn = Math.sin(th).toFloat()
+        fun make(side: Int): HandPose {
+            val js = if (side == 0) JoyConSide.LEFT else JoyConSide.RIGHT
+            if (!bodyState.armValid(side))
+                return HandPose(js, Quaternion.IDENTITY, false, Vec3(0f, -0.3f, -0.3f), false, PositionQuality.NONE,
+                    Anchor.WORLD, JoyConButtons(0), Pair(0f, 0f))
+            val w = bodyState.wristPos[side]; val d = bodyState.armDir[side]
+            // gira o referencial da câmera para o do mundo (rotação em Y, como Matrix.rotateM)
+            val px = w[0] * c + w[2] * sn; val pz = -w[0] * sn + w[2] * c
+            val fx = d[0] * c + d[2] * sn; val fz = -d[0] * sn + d[2] * c; val fy = d[1]
+            // GL (x, y, z) -> IMU (x, -z, y): frente = +Y, cima = +Z (mesma conversão do modo mãos)
+            val ix = fx; val iy = -fz; val iz = fy
+            val yaw = Math.atan2((-ix).toDouble(), iy.toDouble()) / 2.0
+            val pitch = Math.asin(iz.toDouble().coerceIn(-1.0, 1.0)) / 2.0
+            val qz = Quaternion(Math.cos(yaw).toFloat(), 0f, 0f, Math.sin(yaw).toFloat())
+            val qx = Quaternion(Math.cos(pitch).toFloat(), Math.sin(pitch).toFloat(), 0f, 0f)
+            return HandPose(js, qz * qx, true, Vec3(px, w[1], pz), true, PositionQuality.VISUAL,
+                Anchor.WORLD, JoyConButtons(0), Pair(0f, 0f))
+        }
+        return Pair(make(0), make(1))
+    }
+
+    private fun setBodyArms(on: Boolean) {
+        bodyArms = on; bodyCalNeeded = true
+        prefs.edit().putBoolean("bodyArms", on).apply()
+    }
 
     private fun bodyCode(): String {
         var c = prefs.getString("bodyCode", "") ?: ""
@@ -1048,6 +1092,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun recenter() {
         sensorL?.recenterYaw(); sensorR?.recenterYaw()
+        bodyCalNeeded = true
         headYaw0Deg = Math.toDegrees(atan2(-headGl[8].toDouble(), headGl[10].toDouble())).toFloat() - yawComp
         calib.originSet = true
         com.joyconxr.dock.DockLayout.reset()
@@ -1104,7 +1149,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
 
-        if (colorEnabled && !handMode) {
+        if (colorEnabled && !handMode && !bodyArmsActive()) {
             try {
                 blobL = trackerL.process(rgba)
                 blobR = trackerR.process(rgba)

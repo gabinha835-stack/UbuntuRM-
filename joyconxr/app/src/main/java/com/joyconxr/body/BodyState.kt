@@ -15,6 +15,12 @@ class BodyState {
         private set
     @Volatile var hipsYawDeg = 0f
         private set
+    // ---- braços (referencial câmera/avatar: X direita da pessoa, Y cima, frente -Z), relativos ao meio das orelhas
+    /** Posição do pulso (x,y,z) e direção da mão/antebraço (x,y,z) de [esquerda, direita] da PESSOA. */
+    val wristPos = arrayOf(FloatArray(3), FloatArray(3))
+    val armDir = arrayOf(floatArrayOf(0f, 0f, -1f), floatArrayOf(0f, 0f, -1f))
+    @Volatile var armSeen = longArrayOf(0L, 0L)
+    private val armInit = booleanArrayOf(false, false)
     private var count = 0
     private var t0 = 0L
 
@@ -45,9 +51,44 @@ class BodyState {
         }
         seg(BodyFrame.L_HIP, BodyFrame.L_KNEE, 0); seg(BodyFrame.L_KNEE, BodyFrame.L_ANKLE, 3)
         seg(BodyFrame.R_HIP, BodyFrame.R_KNEE, 6); seg(BodyFrame.R_KNEE, BodyFrame.R_ANKLE, 9)
+        updateArms(f)
         val now = System.currentTimeMillis()
         lastMs = now
         count++
         if (now - t0 >= 1000) { fps = count; count = 0; t0 = now }
+    }
+
+    /** O braço [side] (0 = esquerdo, 1 = direito) está sendo visto agora? */
+    fun armValid(side: Int) = System.currentTimeMillis() - armSeen[side] < 400
+
+    private fun updateArms(f: BodyFrame) {
+        val p = f.p
+        // referência da cabeça: meio das orelhas (ou nariz)
+        val ref = FloatArray(3)
+        if (f.vis[7] >= 0.3f && f.vis[8] >= 0.3f) for (k in 0..2) ref[k] = (p[7 * 3 + k] + p[8 * 3 + k]) / 2f
+        else if (f.vis[0] >= 0.3f) for (k in 0..2) ref[k] = p[k]
+        else return
+        for (side in 0..1) {
+            val sh = if (side == 0) 11 else 12; val el = if (side == 0) 13 else 14
+            val wr = if (side == 0) 15 else 16; val ix = if (side == 0) 19 else 20
+            if (f.vis[wr] < 0.45f || f.vis[el] < 0.4f || f.vis[sh] < 0.3f) continue
+            val e = FloatArray(3); val u1 = FloatArray(3); val u2 = FloatArray(3)
+            for (k in 0..2) { e[k] = p[wr * 3 + k] - ref[k]; u1[k] = p[wr * 3 + k] - p[el * 3 + k] }
+            norm3(u1)
+            if (f.vis[ix] >= 0.3f) { for (k in 0..2) u2[k] = p[ix * 3 + k] - p[wr * 3 + k]; norm3(u2) } else for (k in 0..2) u2[k] = u1[k]
+            val d = FloatArray(3) { u1[it] * 0.6f + u2[it] * 0.4f }; norm3(d)
+            if (!armInit[side]) { for (k in 0..2) { wristPos[side][k] = e[k]; armDir[side][k] = d[k] }; armInit[side] = true }
+            else for (k in 0..2) {
+                wristPos[side][k] += (e[k] - wristPos[side][k]) * 0.55f
+                armDir[side][k] += (d[k] - armDir[side][k]) * 0.5f
+            }
+            norm3(armDir[side])
+            armSeen[side] = System.currentTimeMillis()
+        }
+    }
+
+    private fun norm3(a: FloatArray) {
+        val l = Math.sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).toDouble()).toFloat()
+        if (l > 1e-5f) { a[0] /= l; a[1] /= l; a[2] /= l }
     }
 }
