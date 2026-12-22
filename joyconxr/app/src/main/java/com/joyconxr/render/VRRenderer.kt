@@ -40,6 +40,9 @@ class VRRenderer : GLSurfaceView.Renderer {
     val right = VirtualController3D(JoyConSide.RIGHT)
 
     val game = SaberGame()
+    /** Modo jogo automático: dentro do Beat Saber some o ambiente (sala/câmera) e os braços; fica a grade da primeira versão. */
+    @Volatile var autoGameMode = true
+    private val gameClean get() = autoGameMode && game.active
     var onPlusClick: (() -> Unit)? = null
         set(v) { field = v; dockR.onPlusClick = v }
     var onMinusHold: (() -> Unit)? = null
@@ -351,7 +354,7 @@ class VRRenderer : GLSurfaceView.Renderer {
             sess.publish(head, modelL, lv, modelR, rv)
             avatars?.update(sess, frameDt)
         }
-        val showPass = passthroughOn && (stereo || firstPerson) && !worldMode
+        val showPass = passthroughOn && (stereo || firstPerson) && !worldMode && !gameClean
         if (showPass) {
             synchronized(passLock) {
                 val b = passBmp
@@ -469,6 +472,7 @@ class VRRenderer : GLSurfaceView.Renderer {
     }
 
     private fun drawScene(head: FloatArray, drawHead: Boolean) {
+        if (gameClean && !worldMode) { drawSceneBody(head, drawHead, true); return }
         if (passActive) {
             drawPassthrough()
             drawSceneBody(head, drawHead, false)
@@ -575,7 +579,7 @@ class VRRenderer : GLSurfaceView.Renderer {
             gl.lines(vp, identity, line, 6, if (pinch) 1f else 0.0f, if (pinch) 0.9f else 0.9f, if (pinch) 0.2f else 1f, 0.95f, if (pinch) 5f else 3f)
             return
         }
-        if (showArms && p.positionValid) drawArm(head, if (ctrl === left) -1f else 1f, px, py, pz)
+        if (showArms && !gameClean && p.positionValid) drawArm(head, if (ctrl === left) -1f else 1f, px, py, pz)
         System.arraycopy(mm, 0, model, 0, 16)
         if (game.active) {
             game.drawSaber(gl, vp, model, if (ctrl === left) 0 else 1)

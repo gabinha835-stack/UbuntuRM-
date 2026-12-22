@@ -396,6 +396,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
         bodyArms = prefs.getBoolean("bodyArms", true)
         renderer.showArms = prefs.getBoolean("showArms", true)
+        renderer.autoGameMode = prefs.getBoolean("autoGame", true)
         if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
         renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission()) }
         micOn = prefs.getBoolean("recMic", true); renderer.recMuted = !micOn
@@ -549,6 +550,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             renderer.showArms = on
             prefs.edit().putBoolean("showArms", on).apply()
             b.text = if (on) "BRAÇOS: ON" else "BRAÇOS: OFF"
+        }
+        cfg("Rastreio", "MODO JOGO: ${if (prefs.getBoolean("autoGame", true)) "ON" else "OFF"}") { b ->
+            val on = !renderer.autoGameMode
+            renderer.autoGameMode = on
+            prefs.edit().putBoolean("autoGame", on).apply()
+            b.text = if (on) "MODO JOGO: ON" else "MODO JOGO: OFF"
         }
         cfg("Rastreio", "AURA: ${if (prefs.getBoolean("auraOn", true)) "ON" else "OFF"}") { b ->
             auraOn = !auraOn
