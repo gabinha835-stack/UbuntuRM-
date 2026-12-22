@@ -15,6 +15,17 @@ class BodyState {
         private set
     @Volatile var hipsYawDeg = 0f
         private set
+    private var hipsInit = false
+    /** Giro da cabeça visto pela câmera (graus, mesma convenção dos quadris) e se está fresco. */
+    @Volatile var earYawDeg = 0f
+        private set
+    private var earInit = false
+    @Volatile private var earSeenMs = 0L
+    fun earYawValid() = System.currentTimeMillis() - earSeenMs < 300
+    /** Chegou corpo nos últimos [ms]? (usado para segurar o modo braços durante pequenas perdas) */
+    fun recent(ms: Long) = lastMs != 0L && System.currentTimeMillis() - lastMs < ms
+    private var armLastMs = longArrayOf(0L, 0L)
+    private val glitch = intArrayOf(0, 0)
     // ---- braços (referencial câmera/avatar: X direita da pessoa, Y cima, frente -Z), relativos ao meio das orelhas
     /** Posição do pulso (x,y,z) e direção da mão/antebraço (x,y,z) de [esquerda, direita] da PESSOA. */
     val wristPos = arrayOf(FloatArray(3), FloatArray(3))
@@ -29,11 +40,26 @@ class BodyState {
     fun update(f: BodyFrame) {
         val p = f.p
         // giro dos quadris: vetor quadril esquerdo -> direito da pessoa (+X quando de frente)
-        val vx = p[BodyFrame.R_HIP * 3] - p[BodyFrame.L_HIP * 3]
-        val vz = p[BodyFrame.R_HIP * 3 + 2] - p[BodyFrame.L_HIP * 3 + 2]
-        val th = Math.atan2(-vz.toDouble(), vx.toDouble()).toFloat()
-        val c = Math.cos(th.toDouble()).toFloat(); val s = Math.sin(th.toDouble()).toFloat()
-        hipsYawDeg = Math.toDegrees(th.toDouble()).toFloat()
+        if (f.vis[BodyFrame.L_HIP] >= 0.5f && f.vis[BodyFrame.R_HIP] >= 0.5f) {
+            val vx = p[BodyFrame.R_HIP * 3] - p[BodyFrame.L_HIP * 3]
+            val vz = p[BodyFrame.R_HIP * 3 + 2] - p[BodyFrame.L_HIP * 3 + 2]
+            if (vx * vx + vz * vz > 0.0025f) {   // quadris de lado: o giro é indefinido, mantém o último
+                val raw = Math.toDegrees(Math.atan2(-vz.toDouble(), vx.toDouble())).toFloat()
+                hipsYawDeg = if (hipsInit) wrapDeg(hipsYawDeg + wrapDeg(raw - hipsYawDeg) * 0.35f) else raw
+                hipsInit = true
+            }
+        }
+        // giro da cabeça pelas orelhas (só quando as duas aparecem bem; o visor pode escondê-las)
+        if (f.vis[7] >= 0.6f && f.vis[8] >= 0.6f) {
+            val ex = p[8 * 3] - p[7 * 3]; val ez = p[8 * 3 + 2] - p[7 * 3 + 2]
+            if (ex * ex + ez * ez > 0.0016f) {
+                val raw = Math.toDegrees(Math.atan2(-ez.toDouble(), ex.toDouble())).toFloat()
+                earYawDeg = if (earInit) wrapDeg(earYawDeg + wrapDeg(raw - earYawDeg) * 0.3f) else raw
+                earInit = true; earSeenMs = System.currentTimeMillis()
+            }
+        }
+        val th = Math.toRadians(hipsYawDeg.toDouble())
+        val c = Math.cos(th).toFloat(); val s = Math.sin(th).toFloat()
         fun seg(a: Int, b: Int, out: Int) {
             if (f.vis[a] < 0.35f || f.vis[b] < 0.35f) return
             var dx = p[b * 3] - p[a * 3]; val dy = p[b * 3 + 1] - p[a * 3 + 1]; var dz = p[b * 3 + 2] - p[a * 3 + 2]
@@ -78,14 +104,25 @@ class BodyState {
             if (f.vis[ix] >= 0.3f) { for (k in 0..2) u2[k] = p[ix * 3 + k] - p[wr * 3 + k]; norm3(u2) } else for (k in 0..2) u2[k] = u1[k]
             val d = FloatArray(3) { u1[it] * 0.6f + u2[it] * 0.4f }; norm3(d)
             if (!armInit[side]) { for (k in 0..2) { wristPos[side][k] = e[k]; armDir[side][k] = d[k] }; armInit[side] = true }
-            else for (k in 0..2) {
-                wristPos[side][k] += (e[k] - wristPos[side][k]) * 0.55f
-                armDir[side][k] += (d[k] - armDir[side][k]) * 0.5f
+            else {
+                val now = System.currentTimeMillis()
+                val dt = ((now - armLastMs[side]).coerceIn(5L, 200L)) / 1000f
+                val dx = e[0] - wristPos[side][0]; val dy = e[1] - wristPos[side][1]; val dz = e[2] - wristPos[side][2]
+                val dist = Math.sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
+                // salto absurdo (troca esquerda/direita, detecção errada): ignora até 4 quadros seguidos; se persistir, aceita
+                if (dist > 0.5f && glitch[side] < 4 && armValid(side)) { glitch[side]++; continue }
+                glitch[side] = 0
+                // suavização adaptativa: parado = estável, rápido = sem atraso
+                val a = (0.25f + (dist / dt) * 0.35f).coerceIn(0.25f, 0.9f)
+                for (k in 0..2) { wristPos[side][k] += (e[k] - wristPos[side][k]) * a; armDir[side][k] += (d[k] - armDir[side][k]) * a }
             }
+            armLastMs[side] = System.currentTimeMillis()
             norm3(armDir[side])
             armSeen[side] = System.currentTimeMillis()
         }
     }
+
+    private fun wrapDeg(a: Float): Float { var x = a; while (x > 180f) x -= 360f; while (x < -180f) x += 360f; return x }
 
     private fun norm3(a: FloatArray) {
         val l = Math.sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).toDouble()).toFloat()

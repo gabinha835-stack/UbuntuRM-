@@ -922,15 +922,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var bodyCalNeeded = true
     @Volatile private var bodyYawOff = 0f
 
-    private fun bodyArmsActive() = bodyOn && bodyArms && bodyState.active()
+    /** Segura o modo braços por 4 s sem quadros (corpo fora da imagem/rede lenta) para os controles não ficarem trocando de fonte. */
+    private fun bodyArmsActive() = bodyOn && bodyArms && bodyState.recent(4000)
 
     /** Poses dos controles a partir dos braços. Nulo se o corpo não está chegando. */
     private fun bodyArmPoses(): Pair<HandPose, HandPose>? {
         if (!bodyArmsActive()) return null
         val hm = renderer.headRotation
-        if (bodyCalNeeded) {
-            bodyYawOff = Math.toDegrees(Math.atan2(hm[8].toDouble(), hm[10].toDouble())).toFloat() - bodyState.hipsYawDeg
+        val headYaw = Math.toDegrees(Math.atan2(hm[8].toDouble(), hm[10].toDouble())).toFloat()
+        fun wrap(a: Float): Float { var x = a; while (x > 180f) x -= 360f; while (x < -180f) x += 360f; return x }
+        if (bodyCalNeeded && bodyState.active()) {
+            bodyYawOff = headYaw - (if (bodyState.earYawValid()) bodyState.earYawDeg else bodyState.hipsYawDeg)
             bodyCalNeeded = false
+        } else if (bodyState.earYawValid()) {
+            // corrige devagar a deriva do giroscópio do celular usando o giro da cabeça visto pela câmera
+            bodyYawOff = wrap(bodyYawOff + wrap(headYaw - bodyState.earYawDeg - bodyYawOff) * 0.01f)
         }
         val th = Math.toRadians(bodyYawOff.toDouble())
         val c = Math.cos(th).toFloat(); val sn = Math.sin(th).toFloat()
