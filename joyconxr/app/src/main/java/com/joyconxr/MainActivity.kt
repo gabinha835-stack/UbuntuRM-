@@ -921,7 +921,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }.setNegativeButton("Cancelar", null).show()
     }
 
-    private val bodyLink = BodyLink(sender = false)
+    private val bodyLink = BodyLink(sender = false, ctx = this)
     private val bodyState = BodyState()
     @Volatile private var latestBody: BodyFrame? = null
     @Volatile private var bodyOn = false

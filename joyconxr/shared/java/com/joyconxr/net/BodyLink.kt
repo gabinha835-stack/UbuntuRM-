@@ -38,7 +38,7 @@ class BodyFrame {
  * Mesmo esquema do modo online: broker MQTT público, tópico = hash do código, conteúdo AES-GCM com chave do código.
  * Os brokers veem apenas o tópico (hash) e o tamanho dos pacotes. Latência típica: dezenas de ms a ~150 ms.
  */
-class BodyLink(private val sender: Boolean) {
+class BodyLink(private val sender: Boolean, private val ctx: android.content.Context? = null) {
     enum class State { IDLE, CONNECTING, ONLINE, ERROR }
 
     @Volatile var state = State.IDLE; private set
@@ -57,6 +57,16 @@ class BodyLink(private val sender: Boolean) {
     @Volatile private var sending = false
     @Volatile var framesIn = 0; private set
     @Volatile var lastFrameMs = 0L; private set
+    // ---- caminho direto pela rede local (UDP broadcast): sem internet no meio, atraso de poucos ms
+    private val udpExec = Executors.newSingleThreadExecutor { r -> Thread(r, "body-udp").apply { isDaemon = true } }
+    @Volatile private var udpOut: java.net.DatagramSocket? = null
+    @Volatile private var udpIn: java.net.DatagramSocket? = null
+    private var udpTargets: List<java.net.InetAddress> = emptyList()
+    @Volatile private var lastUdpMs = 0L
+    @Volatile private var lastTs = 0L
+    private var mcLock: android.net.wifi.WifiManager.MulticastLock? = null
+    /** Os quadros estão chegando pela rede local agora? */
+    fun lanActive() = System.currentTimeMillis() - lastUdpMs < 1500
 
     fun start(code: String) {
         stop()
@@ -64,7 +74,9 @@ class BodyLink(private val sender: Boolean) {
         key = SecretKeySpec(sha("dayly-body-key|$c"), "AES")
         topic = "dayly/v1/body/" + hex(sha("dayly-body-topic|$c")).take(20)
         running = true
+        lastTs = 0L
         val gen = ++generation
+        startUdp(gen)
         state = State.CONNECTING; status = "Conectando…"
         Thread({ loop(gen) }, "body-connect").apply { isDaemon = true; start() }
     }
@@ -72,7 +84,45 @@ class BodyLink(private val sender: Boolean) {
     fun stop() {
         running = false; generation++
         client?.close(); client = null
+        try { udpOut?.close() } catch (_: Exception) {}; udpOut = null
+        try { udpIn?.close() } catch (_: Exception) {}; udpIn = null
+        try { mcLock?.release() } catch (_: Exception) {}; mcLock = null
         state = State.IDLE; status = "Desconectado"
+    }
+
+    private fun startUdp(gen: Int) {
+        try {
+            if (sender) {
+                val so = java.net.DatagramSocket().apply { broadcast = true }
+                val t = ArrayList<java.net.InetAddress>()
+                try { t += java.net.InetAddress.getByName("255.255.255.255") } catch (_: Exception) {}
+                try {
+                    for (ni in java.net.NetworkInterface.getNetworkInterfaces()) {
+                        if (!ni.isUp || ni.isLoopback) continue
+                        for (ia in ni.interfaceAddresses) ia.broadcast?.let { b -> if (b !in t) t += b }
+                    }
+                } catch (_: Exception) {}
+                udpTargets = t; udpOut = so
+            } else {
+                try {
+                    val wm = ctx?.applicationContext?.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                    mcLock = wm?.createMulticastLock("dayly-body")?.apply { setReferenceCounted(false); acquire() }
+                } catch (_: Throwable) {}
+                val so = java.net.DatagramSocket(null).apply { reuseAddress = true; bind(java.net.InetSocketAddress(UDP_PORT)); soTimeout = 1000 }
+                udpIn = so
+                Thread({
+                    val buf = ByteArray(2048)
+                    while (running && gen == generation) {
+                        try {
+                            val pk = java.net.DatagramPacket(buf, buf.size)
+                            so.receive(pk)
+                            if (onMsg(buf.copyOf(pk.length))) lastUdpMs = System.currentTimeMillis()
+                        } catch (_: java.net.SocketTimeoutException) {
+                        } catch (_: Exception) { if (!(running && gen == generation)) return@Thread }
+                    }
+                }, "body-udp-in").apply { isDaemon = true; start() }
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun loop(gen: Int) {
@@ -100,33 +150,38 @@ class BodyLink(private val sender: Boolean) {
         }
     }
 
-    /** Remetente: envia um quadro (descarta se o anterior ainda está saindo). */
+    /** Remetente: envia um quadro pela rede local (UDP) e, em paralelo, pelo broker (descarta se o anterior ainda está saindo). */
     fun send(f: BodyFrame) {
-        val c = client ?: return
-        if (state != State.ONLINE || sending) return
-        sending = true
-        val snapshot = BodyFrame().also { System.arraycopy(f.p, 0, it.p, 0, f.p.size); System.arraycopy(f.vis, 0, it.vis, 0, f.vis.size) }
-        exec.execute {
-            try {
-                val bo = ByteArrayOutputStream(); val d = DataOutputStream(bo)
-                d.writeByte(1); d.writeLong(System.currentTimeMillis())
-                for (k in 0 until BodyFrame.N) {
-                    d.writeShort((snapshot.p[k * 3] * 1000f).toInt().coerceIn(-32000, 32000))
-                    d.writeShort((snapshot.p[k * 3 + 1] * 1000f).toInt().coerceIn(-32000, 32000))
-                    d.writeShort((snapshot.p[k * 3 + 2] * 1000f).toInt().coerceIn(-32000, 32000))
-                    d.writeByte((snapshot.vis[k].coerceIn(0f, 1f) * 255f).toInt())
-                }
-                c.publish(topic, encrypt(bo.toByteArray()))
-            } catch (_: Exception) {
-            } finally { sending = false }
+        if (!running) return
+        val payload = try {
+            val bo = ByteArrayOutputStream(); val d = DataOutputStream(bo)
+            d.writeByte(1); d.writeLong(System.currentTimeMillis())
+            for (k in 0 until BodyFrame.N) {
+                d.writeShort((f.p[k * 3] * 1000f).toInt().coerceIn(-32000, 32000))
+                d.writeShort((f.p[k * 3 + 1] * 1000f).toInt().coerceIn(-32000, 32000))
+                d.writeShort((f.p[k * 3 + 2] * 1000f).toInt().coerceIn(-32000, 32000))
+                d.writeByte((f.vis[k].coerceIn(0f, 1f) * 255f).toInt())
+            }
+            encrypt(bo.toByteArray())
+        } catch (_: Exception) { return }
+        val u = udpOut
+        if (u != null) {
+            val targets = udpTargets
+            udpExec.execute { for (a in targets) try { u.send(java.net.DatagramPacket(payload, payload.size, a, UDP_PORT)) } catch (_: Exception) {} }
+        }
+        val c = client
+        if (c != null && state == State.ONLINE && !sending) {
+            sending = true
+            exec.execute { try { c.publish(topic, payload) } catch (_: Exception) {} finally { sending = false } }
         }
     }
 
-    private fun onMsg(payload: ByteArray) {
-        val plain = try { decrypt(payload) } catch (_: Exception) { return }
+    /** Devolve true se o quadro era novo e foi entregue (descarta cópias e quadros atrasados que chegam depois). */
+    private fun onMsg(payload: ByteArray): Boolean {
+        val plain = try { decrypt(payload) } catch (_: Exception) { return false }
         try {
             val d = DataInputStream(ByteArrayInputStream(plain))
-            if (d.readUnsignedByte() != 1) return
+            if (d.readUnsignedByte() != 1) return false
             val t = d.readLong()
             val f = BodyFrame()
             for (k in 0 until BodyFrame.N) {
@@ -134,9 +189,15 @@ class BodyLink(private val sender: Boolean) {
                 f.vis[k] = d.readUnsignedByte() / 255f
             }
             f.timeMs = t
+            synchronized(this) {
+                if (t <= lastTs && lastTs - t < 5000) return false     // mais velho (ou repetido) que o último entregue
+                lastTs = t
+            }
             framesIn++; lastFrameMs = System.currentTimeMillis()
             onFrame?.invoke(f)
+            return true
         } catch (_: Exception) {}
+        return false
     }
 
     private fun encrypt(plain: ByteArray): ByteArray {
@@ -154,6 +215,7 @@ class BodyLink(private val sender: Boolean) {
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
     companion object {
+        const val UDP_PORT = 47811
         private const val ALPHA = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
         fun newCode(): String { val r = SecureRandom(); return (1..8).map { ALPHA[r.nextInt(ALPHA.length)] }.joinToString("") }
     }

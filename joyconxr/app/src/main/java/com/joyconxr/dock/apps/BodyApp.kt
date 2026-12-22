@@ -57,7 +57,7 @@ class BodyApp(
             age > 700 -> "Sem dados há ${age / 1000} s."
             else -> "Recebendo: ${state.fps} quadros/s"
         }
-        c.drawText("Rede: " + link.status.take(46), 24f, 428f, p)
+        c.drawText("Rede: " + (if (link.lanActive()) "LAN direta (baixa latência) · " else "") + link.status.take(40), 24f, 428f, p)
         val seen = (if (on && arms && state.armValid(0)) " · braço E" else "") + (if (on && arms && state.armValid(1)) " · braço D" else "")
         c.drawText(rx + seen, 24f, 456f, p)
         p.textSize = 18f; p.color = 0xFF94A3B8.toInt()

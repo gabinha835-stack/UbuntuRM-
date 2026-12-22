@@ -31,6 +31,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
@@ -87,6 +88,7 @@ class BodyActivity : AppCompatActivity() {
     private var locked = false
     private var rotCooldownMs = 0L
     private var useLite = true
+    private var useGpu = false
     private lateinit var modelBtn: Button
     private fun rotKey() = when (source) { 1 -> "rot_front"; 2 -> "rot_usb"; else -> "rot_back" }
 
@@ -138,14 +140,17 @@ class BodyActivity : AppCompatActivity() {
         camBtn = flip
         val rotBtn = Button(this).apply { text = "GIRAR 90°" }
         useLite = prefs.getBoolean("lite", true)
+        useGpu = prefs.getBoolean("gpu", false)
         extraRot = prefs.getInt(rotKey(), 0)
         modelBtn = Button(this).apply { text = if (useLite) "MODELO: LEVE" else "MODELO: COMPLETO" }
+        val gpuBtn = Button(this).apply { text = if (useGpu) "GPU" else "CPU" }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(startBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(flip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row2.addView(rotBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row2.addView(modelBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row2.addView(modelBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f))
+        row2.addView(gpuBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f))
         val tip = TextView(this).apply {
             setTextColor(0xFFB8C4E0.toInt()); textSize = 12f
             text = "Apoie o celular parado a 2–3 m, em pé, mostrando o corpo todo de frente. Boa iluminação."
@@ -175,6 +180,14 @@ class BodyActivity : AppCompatActivity() {
         rotBtn.setOnClickListener {
             extraRot = (extraRot + 90) % 360; prefs.edit().putInt(rotKey(), extraRot).apply(); wrongCount = 0; okCount = 0; locked = false
             status.text = "Rotação extra: $extraRot°"
+        }
+        gpuBtn.setOnClickListener {
+            useGpu = !useGpu; prefs.edit().putBoolean("gpu", useGpu).apply()
+            gpuBtn.text = if (useGpu) "GPU" else "CPU"
+            try { landmarker?.close() } catch (_: Throwable) {}
+            landmarker = null
+            createLandmarker()
+            if (landmarker == null && useGpu) { useGpu = false; prefs.edit().putBoolean("gpu", false).apply(); gpuBtn.text = "CPU"; createLandmarker(); status.text = "GPU indisponível neste aparelho; voltei para CPU." }
         }
         modelBtn.setOnClickListener {
             useLite = !useLite; prefs.edit().putBoolean("lite", useLite).apply()
@@ -220,7 +233,7 @@ class BodyActivity : AppCompatActivity() {
     private fun createLandmarker() {
         stage("criando MediaPipe Pose")
         try {
-            val base = BaseOptions.builder().setModelAssetPath(if (useLite) "pose_landmarker_lite.task" else "pose_landmarker_full.task").build()
+            val base = BaseOptions.builder().setModelAssetPath(if (useLite) "pose_landmarker_lite.task" else "pose_landmarker_full.task").setDelegate(if (useGpu) Delegate.GPU else Delegate.CPU).build()
             val opts = PoseLandmarker.PoseLandmarkerOptions.builder()
                 .setBaseOptions(base)
                 .setRunningMode(RunningMode.LIVE_STREAM)
@@ -278,7 +291,7 @@ class BodyActivity : AppCompatActivity() {
                 bmp = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
             }
             lastImgW = bmp.width; lastImgH = bmp.height
-            if (++analyzed % 3 == 0) overlay.setThumb(android.graphics.Bitmap.createScaledBitmap(bmp, 240, (240f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true))
+            if (++analyzed % 6 == 0) overlay.setThumb(android.graphics.Bitmap.createScaledBitmap(bmp, 240, (240f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true))
             lm.detectAsync(BitmapImageBuilder(bmp).build(), System.currentTimeMillis())
         } catch (_: Throwable) {
         }
@@ -356,7 +369,7 @@ class BodyActivity : AppCompatActivity() {
         fpsCount++
         val now = System.currentTimeMillis()
         if (now - fpsT >= 1000) { fps = fpsCount; fpsCount = 0; fpsT = now }
-        if (!sending || now - lastSendMs < 30) return
+        if (!sending) return
         lastSendMs = now
         // MediaPipe: x direita da imagem, y para BAIXO, z cresce para longe da câmera. Pessoa de frente para a câmera:
         // a direita DELA é a esquerda da imagem. Espaço do Dayly: X direita da pessoa, Y cima, frente = -Z.
