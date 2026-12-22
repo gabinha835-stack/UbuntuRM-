@@ -35,6 +35,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
+    // câmeras USB (UVC) sem root
+    implementation("com.herohan:UVCAndroid:1.0.12")
 }
 
 // Modelos oficiais de pose: "lite" (rápido, padrão) e "full" (mais preciso, mais lento)

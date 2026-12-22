@@ -35,6 +35,13 @@ import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
+import android.hardware.usb.UsbDevice
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import com.herohan.uvcapp.CameraHelper
+import com.herohan.uvcapp.ICameraHelper
+import com.serenegiant.usb.IFrameCallback
+import com.serenegiant.usb.UVCCamera
 import com.joyconxr.net.BodyFrame
 import com.joyconxr.net.BodyLink
 import java.util.concurrent.Executors
@@ -54,7 +61,15 @@ class BodyActivity : AppCompatActivity() {
     private var landmarker: PoseLandmarker? = null
     private val exec = Executors.newSingleThreadExecutor()
     private var provider: ProcessCameraProvider? = null
-    private var front = false
+    /** 0 = traseira, 1 = frontal, 2 = câmera USB (UVC) */
+    private var source = 0
+    private val front get() = source == 1
+    private lateinit var camBtn: Button
+    private lateinit var usbView: SurfaceView
+    private var usbHelper: ICameraHelper? = null
+    private var usbOpen = false
+    @Volatile private var usbMsg = ""
+    private var lastUsbMs = 0L
     private var sending = false
     private val frame = BodyFrame()
     private var lastSendMs = 0L
@@ -73,7 +88,7 @@ class BodyActivity : AppCompatActivity() {
     private var rotCooldownMs = 0L
     private var useLite = true
     private lateinit var modelBtn: Button
-    private fun rotKey() = if (front) "rot_front" else "rot_back"
+    private fun rotKey() = when (source) { 1 -> "rot_front"; 2 -> "rot_usb"; else -> "rot_back" }
 
     private lateinit var prefs: android.content.SharedPreferences
     private var firstFrameLogged = false
@@ -99,7 +114,14 @@ class BodyActivity : AppCompatActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
         overlay = SkeletonView(this)
+        usbView = SurfaceView(this).apply { visibility = View.GONE }
         root.addView(preview, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        root.addView(usbView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+        usbView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(h: SurfaceHolder) { if (usbOpen) try { usbHelper?.addSurface(h.surface, false) } catch (_: Throwable) {} }
+            override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
+            override fun surfaceDestroyed(h: SurfaceHolder) { try { usbHelper?.removeSurface(h.surface) } catch (_: Throwable) {} }
+        })
         root.addView(overlay, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
         val panel = LinearLayout(this).apply {
@@ -112,7 +134,8 @@ class BodyActivity : AppCompatActivity() {
             setText(prefs.getString("code", ""))
         }
         startBtn = Button(this).apply { text = "INICIAR" }
-        val flip = Button(this).apply { text = "TROCAR CÂMERA" }
+        val flip = Button(this).apply { text = "CÂMERA: TRASEIRA" }
+        camBtn = flip
         val rotBtn = Button(this).apply { text = "GIRAR 90°" }
         useLite = prefs.getBoolean("lite", true)
         extraRot = prefs.getInt(rotKey(), 0)
@@ -148,7 +171,7 @@ class BodyActivity : AppCompatActivity() {
             prefs.edit().putString("code", c).apply()
             link.start(c); sending = true; startBtn.text = "PARAR"
         }
-        flip.setOnClickListener { front = !front; extraRot = prefs.getInt(rotKey(), 0); wrongCount = 0; okCount = 0; locked = false; bindCamera() }
+        flip.setOnClickListener { source = (source + 1) % 3; flip.text = arrayOf("CÂMERA: TRASEIRA", "CÂMERA: FRONTAL", "CÂMERA: USB")[source]; extraRot = prefs.getInt(rotKey(), 0); wrongCount = 0; okCount = 0; locked = false; bindCamera() }
         rotBtn.setOnClickListener {
             extraRot = (extraRot + 90) % 360; prefs.edit().putInt(rotKey(), extraRot).apply(); wrongCount = 0; okCount = 0; locked = false
             status.text = "Rotação extra: $extraRot°"
@@ -172,11 +195,14 @@ class BodyActivity : AppCompatActivity() {
                 if (landmarker != null && !locked && nowT - lastValidMs > 3000 && nowT > rotCooldownMs) {
                     extraRot = (extraRot + 90) % 360; rotCooldownMs = nowT + 3000; wrongCount = 0; okCount = 0
                 }
-                if (landmarker != null) status.text = "$s\n$p · $fps FPS · giro extra $extraRot°" + (if (locked) " ✓" else "")
+                if (landmarker != null) status.text = (if (source == 2) usbMsg + "\n" else "") + "$s\n$p · $fps FPS · giro extra $extraRot°" + (if (locked) " ✓" else "")
                 overlay.postDelayed(this, 500)
             }
         }, 500)
     }
+
+    override fun onStop() { super.onStop(); if (source == 2) stopUsb() }
+    override fun onStart() { super.onStart(); if (source == 2 && landmarker != null) startUsb() }
 
     private fun stopSending() { link.stop(); sending = false; startBtn.text = "INICIAR" }
 
@@ -212,6 +238,8 @@ class BodyActivity : AppCompatActivity() {
     }
 
     private fun bindCamera() {
+        if (source == 2) { try { provider?.unbindAll() } catch (_: Throwable) {}; preview.visibility = View.INVISIBLE; usbView.visibility = View.VISIBLE; startUsb(); return }
+        stopUsb(); usbView.visibility = View.GONE; preview.visibility = View.VISIBLE
         val fut = ProcessCameraProvider.getInstance(this)
         fut.addListener({
             val p = fut.get(); provider = p
@@ -234,8 +262,16 @@ class BodyActivity : AppCompatActivity() {
         try {
             val lm = landmarker ?: return
             if (!firstFrameLogged) { firstFrameLogged = true; stage("primeiro quadro da câmera") }
-            val rot = ((img.imageInfo.rotationDegrees + extraRot) % 360 + 360) % 360
-            var bmp = img.toBitmap()
+            processBitmap(lm, img.toBitmap(), img.imageInfo.rotationDegrees)
+        } catch (_: Throwable) {
+        } finally { img.close() }
+    }
+
+    /** Gira, mostra a miniatura e envia ao MediaPipe (usado pela câmera do celular e pela USB). */
+    private fun processBitmap(lm: PoseLandmarker, src: android.graphics.Bitmap, baseRot: Int) {
+        try {
+            val rot = ((baseRot + extraRot) % 360 + 360) % 360
+            var bmp = src
             // gira nós mesmos: o que o modelo recebe é exatamente o que aparece na miniatura de depuração
             if (rot != 0) {
                 val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
@@ -245,7 +281,58 @@ class BodyActivity : AppCompatActivity() {
             if (++analyzed % 3 == 0) overlay.setThumb(android.graphics.Bitmap.createScaledBitmap(bmp, 240, (240f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true))
             lm.detectAsync(BitmapImageBuilder(bmp).build(), System.currentTimeMillis())
         } catch (_: Throwable) {
-        } finally { img.close() }
+        }
+    }
+
+    // ------------------------------------------------------------------ câmera USB (UVC)
+    private fun startUsb() {
+        stopUsb()
+        usbMsg = "USB: procurando câmera… (conecte por cabo OTG e aceite a permissão)"
+        try {
+            val h = CameraHelper()
+            h.setStateCallback(object : ICameraHelper.StateCallback {
+                override fun onAttach(device: UsbDevice) { usbMsg = "USB: câmera encontrada, pedindo permissão…"; try { h.selectDevice(device) } catch (_: Throwable) {} }
+                override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) { try { h.openCamera() } catch (e: Throwable) { usbMsg = "USB: falha ao abrir (${e.message})" } }
+                override fun onCameraOpen(device: UsbDevice) {
+                    try {
+                        h.startPreview()
+                        usbOpen = true
+                        runOnUiThread { val sf = usbView.holder.surface; if (sf != null && sf.isValid) try { h.addSurface(sf, false) } catch (_: Throwable) {} }
+                        val sz = h.previewSize
+                        usbMsg = "USB: ligada (" + (sz?.let { "${it.width}x${it.height}" } ?: "?") + ")"
+                        h.setFrameCallback(IFrameCallback { buf -> onUsbFrame(h, buf) }, UVCCamera.PIXEL_FORMAT_RGBX)
+                    } catch (e: Throwable) { usbMsg = "USB: falha no preview (${e.message})" }
+                }
+                override fun onCameraClose(device: UsbDevice) { usbOpen = false }
+                override fun onDeviceClose(device: UsbDevice) { usbOpen = false }
+                override fun onDetach(device: UsbDevice) { usbOpen = false; usbMsg = "USB: câmera desconectada." }
+                override fun onCancel(device: UsbDevice) { usbMsg = "USB: permissão negada." }
+            })
+            usbHelper = h
+            try { h.deviceList?.firstOrNull()?.let { h.selectDevice(it) } } catch (_: Throwable) {}
+        } catch (e: Throwable) { usbMsg = "USB indisponível: ${e.message}" }
+    }
+
+    private fun stopUsb() {
+        usbOpen = false
+        try { usbHelper?.release() } catch (_: Throwable) {}
+        usbHelper = null
+    }
+
+    private fun onUsbFrame(h: ICameraHelper, buf: java.nio.ByteBuffer) {
+        val now = System.currentTimeMillis()
+        if (now - lastUsbMs < 50) return           // até ~20 quadros/s
+        lastUsbMs = now
+        val lm = landmarker ?: return
+        try {
+            val sz = h.previewSize ?: return
+            if (buf.remaining() < sz.width * sz.height * 4) return
+            val bmp = android.graphics.Bitmap.createBitmap(sz.width, sz.height, android.graphics.Bitmap.Config.ARGB_8888)
+            buf.rewind(); bmp.copyPixelsFromBuffer(buf)
+            bmp.setHasAlpha(false)
+            if (!firstFrameLogged) { firstFrameLogged = true; stage("primeiro quadro da câmera USB") }
+            processBitmap(lm, bmp, 0)
+        } catch (_: Throwable) {}
     }
 
     private fun onResult(r: PoseLandmarkerResult) {
@@ -314,7 +401,7 @@ class BodyActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         if (isFinishing) prefs.edit().putBoolean("open", false).putString("stage", "fechado normalmente").commit()
-        link.stop(); try { provider?.unbindAll() } catch (_: Throwable) {}
+        link.stop(); stopUsb(); try { provider?.unbindAll() } catch (_: Throwable) {}
         try { landmarker?.close() } catch (_: Throwable) {}
         exec.shutdown()
     }
