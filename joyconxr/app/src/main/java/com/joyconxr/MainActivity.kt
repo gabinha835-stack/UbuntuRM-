@@ -537,6 +537,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             b.text = if (gesturesOn) "GESTOS: ON" else "GESTOS: OFF"
             if (handTracker == null) toast("MediaPipe indisponível: sem gestos.")
         }
+        cfg("Rastreio", "MODO MÃOS: OFF") { b ->
+            if (handTracker == null) { toast("MediaPipe indisponível: sem modo mãos."); return@cfg }
+            toggleHandMode()
+            b.text = if (handMode) "MODO MÃOS: ON" else "MODO MÃOS: OFF"
+        }
         cfg("Rastreio", "AURA: ${if (prefs.getBoolean("auraOn", true)) "ON" else "OFF"}") { b ->
             auraOn = !auraOn
             prefs.edit().putBoolean("auraOn", auraOn).apply()
@@ -1172,7 +1177,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 handBlobL = if (feed) hands.first else null
                 handBlobR = if (feed) hands.second else null
                 val aspect = rgba.cols().toFloat() / rgba.rows()
-                if (gestures.update(ht.lmLeft, ht.lmRight, SystemClock.uptimeMillis(), aspect)) toggleHandMode()
+                gestures.update(ht.lmLeft, ht.lmRight, SystemClock.uptimeMillis(), aspect)
                 renderer.menuL = handMode && gestures.pointUpL
                 renderer.menuR = handMode && gestures.pointUpR
             } catch (e: Throwable) {
@@ -1225,7 +1230,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         toast("Conectando à sala ${onlineCfg.room}…")
     }
 
-    /** Sinal de paz: liga/desliga o modo mãos (só mãos; Joy-Cons e rastreio por cor ficam parados). */
+    /** Config → Rastreio → MODO MÃOS: liga/desliga o modo mãos (só mãos; Joy-Cons e rastreio por cor ficam parados). */
     private fun toggleHandMode() {
         if (handTracker == null) return
         handMode = !handMode
@@ -1235,12 +1240,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             handBeforeMode = handTrackingEnabled
             handTrackingEnabled = true
             blobL = null; blobR = null
-            toast("✌ Modo mãos LIGADO: Joy-Cons e cor desligados. Aponte e faça pinça para clicar; 👆 abre o menu.")
+            toast("Modo mãos LIGADO: Joy-Cons e cor desligados. Aponte e faça pinça para clicar; 👆 abre o menu.")
         } else {
             handTrackingEnabled = handBeforeMode
             if (!handTrackingEnabled) { handBlobL = null; handBlobR = null }
             renderer.menuL = false; renderer.menuR = false
-            toast("✌ Modo mãos DESLIGADO: Joy-Cons e cor voltaram.")
+            toast("Modo mãos DESLIGADO: Joy-Cons e cor voltaram.")
         }
     }
 

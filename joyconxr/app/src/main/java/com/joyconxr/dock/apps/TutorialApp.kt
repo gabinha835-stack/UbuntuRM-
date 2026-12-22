@@ -29,12 +29,12 @@ class TutorialApp(
             "os modos de rastreio abaixo. Sem controles, use a TELA CHEIA com botões na tela.")),
         Page("2. Como rastrear", listOf(
             "COR: a câmera acha a cor do Joy-Con (escolha o modelo no app Cores).",
-            "MÃOS: faça ✌ por meio segundo para ligar/desligar o modo mãos (sem Joy-Con).",
+            "MÃOS: Config → Rastreio → MODO MÃOS liga/desliga o modo mãos (sem Joy-Con).",
             "GIRO DIGITAL: celulares sem giroscópio usam bússola e acelerômetro.",
             "Em Config → Rastreio você liga e desliga cada um."),
             listOf("cores" to "ABRIR CORES")),
         Page("3. Gestos (modo mãos)", listOf(
-            "✌  segurar ~0,5 s: liga/desliga o modo mãos.",
+            "Ligue em Config → Rastreio → MODO MÃOS (o ✌ não liga mais).",
             "Uma linha sai de cada mão; a PINÇA (polegar + indicador) clica.",
             "👆  só o indicador pra cima: abre o menu da mão. Esquerda: − (recentralizar).",
             "Direita: + (alterna sala/realidade mista). Com o menu aberto, faça a pinça para executar.")),
