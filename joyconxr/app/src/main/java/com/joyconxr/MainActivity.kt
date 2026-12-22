@@ -395,6 +395,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.dock = dk
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
         bodyArms = prefs.getBoolean("bodyArms", true)
+        renderer.showArms = prefs.getBoolean("showArms", true)
         if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
         renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission()) }
         micOn = prefs.getBoolean("recMic", true); renderer.recMuted = !micOn
@@ -542,6 +543,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (handTracker == null) { toast("MediaPipe indisponível: sem modo mãos."); return@cfg }
             toggleHandMode()
             b.text = if (handMode) "MODO MÃOS: ON" else "MODO MÃOS: OFF"
+        }
+        cfg("Rastreio", "BRAÇOS: ${if (prefs.getBoolean("showArms", true)) "ON" else "OFF"}") { b ->
+            val on = !renderer.showArms
+            renderer.showArms = on
+            prefs.edit().putBoolean("showArms", on).apply()
+            b.text = if (on) "BRAÇOS: ON" else "BRAÇOS: OFF"
         }
         cfg("Rastreio", "AURA: ${if (prefs.getBoolean("auraOn", true)) "ON" else "OFF"}") { b ->
             auraOn = !auraOn
