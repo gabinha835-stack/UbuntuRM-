@@ -534,8 +534,8 @@ class VRRenderer : GLSurfaceView.Renderer {
             avatars?.drawReflected(vpRefl, rigX, 2f * MIRROR_Z - rigZ, MIRROR_Z, online != null)
             drawMirrorGlass(vpW)
         }
-        drawHand(left, head)
-        drawHand(right, head)
+        drawHand(left)
+        drawHand(right)
         if (handMode) drawHandMenus(head)
         dock?.let { dockR.draw(vp, it) }
     }
@@ -563,7 +563,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         return true
     }
 
-    private fun drawHand(ctrl: VirtualController3D, head: FloatArray) {
+    private fun drawHand(ctrl: VirtualController3D) {
         val p = ctrl.pose ?: return
         val mm = if (ctrl === left) modelL else modelR
         val px = mm[12]; val py = mm[13]; val pz = mm[14]
@@ -579,8 +579,6 @@ class VRRenderer : GLSurfaceView.Renderer {
             gl.lines(vp, identity, line, 6, if (pinch) 1f else 0.0f, if (pinch) 0.9f else 0.9f, if (pinch) 0.2f else 1f, 0.95f, if (pinch) 5f else 3f)
             return
         }
-        if (showArms && !gameClean && p.positionValid) drawArm(head, if (ctrl === left) -1f else 1f, px, py, pz)
-        System.arraycopy(mm, 0, model, 0, 16)
         if (game.active) {
             game.drawSaber(gl, vp, model, if (ctrl === left) 0 else 1)
             return
@@ -601,63 +599,6 @@ class VRRenderer : GLSurfaceView.Renderer {
             px, FLOOR_Y, pz - c, px, FLOOR_Y, pz + c
         )
         gl.lines(vp, identity, cross, 12, r, g, b, 1f, 3f)
-    }
-
-    // ------------------------------------------------------------------ braços (blocos) segurando os controles
-    @Volatile var showArms = true
-    private val armM = FloatArray(16)
-    private val armV = FloatArray(3)
-
-    /** Caixa de A até B (espessura [w]). */
-    private fun limbBox(ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, w: Float, r: Float, g: Float, b: Float) {
-        var dx = bx - ax; var dy = by - ay; var dz = bz - az
-        val l = Math.sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
-        if (l < 1e-4f) return
-        dx /= l; dy /= l; dz /= l
-        // x = normalize(up × z); se z for quase vertical usa outro eixo
-        var xx = dz; var xy = 0f; var xz = -dx          // cross((0,1,0), z) = (z.z, 0, -z.x)
-        var xl = Math.sqrt((xx * xx + xz * xz).toDouble()).toFloat()
-        if (xl < 1e-3f) { xx = 1f; xz = 0f; xl = 1f }
-        xx /= xl; xz /= xl
-        // y = z × x
-        val yx = dy * xz - dz * xy; val yy = dz * xx - dx * xz; val yz = dx * xy - dy * xx
-        armM[0] = xx; armM[1] = xy; armM[2] = xz; armM[3] = 0f
-        armM[4] = yx; armM[5] = yy; armM[6] = yz; armM[7] = 0f
-        armM[8] = dx; armM[9] = dy; armM[10] = dz; armM[11] = 0f
-        armM[12] = (ax + bx) / 2f; armM[13] = (ay + by) / 2f; armM[14] = (az + bz) / 2f; armM[15] = 1f
-        gl.box(vp, armM, w, w, l, r, g, b, 1f)
-    }
-
-    /** Braço de [side] (-1 esquerdo, +1 direito): ombro abaixo da cabeça, cotovelo por IK de dois ossos até o controle. */
-    private fun drawArm(head: FloatArray, side: Float, tx: Float, ty: Float, tz: Float) {
-        // frente do corpo = direção do olhar projetada no plano horizontal
-        var fx = -head[8]; var fz = -head[10]
-        val fl = Math.sqrt((fx * fx + fz * fz).toDouble()).toFloat()
-        if (fl < 1e-3f) { fx = 0f; fz = -1f } else { fx /= fl; fz /= fl }
-        val rx = -fz; val rz = fx                      // direita do corpo
-        val sx = head[12] + rx * 0.19f * side; val sy = head[13] - 0.22f; val sz = head[14] + rz * 0.19f * side
-        val l1 = 0.29f; val l2 = 0.27f
-        var ux = tx - sx; var uy = ty - sy; var uz = tz - sz
-        var d = Math.sqrt((ux * ux + uy * uy + uz * uz).toDouble()).toFloat()
-        if (d < 1e-3f) return
-        ux /= d; uy /= d; uz /= d
-        val reach = l1 + l2 - 0.01f
-        // se o controle está longe demais, o braço fica esticado e acompanha (a mão "puxa" o ombro até o limite)
-        val dd = d.coerceIn(0.12f, reach)
-        val a = (l1 * l1 - l2 * l2 + dd * dd) / (2f * dd)
-        val h = Math.sqrt(Math.max(l1 * l1 - a * a, 0f).toDouble()).toFloat()
-        // cotovelo aponta para baixo, um pouco para fora e para trás
-        var px = rx * 0.5f * side - fx * 0.25f; var py = -1f; var pz = rz * 0.5f * side - fz * 0.25f
-        val dot = px * ux + py * uy + pz * uz
-        px -= ux * dot; py -= uy * dot; pz -= uz * dot
-        val pl = Math.sqrt((px * px + py * py + pz * pz).toDouble()).toFloat().coerceAtLeast(1e-4f)
-        px /= pl; py /= pl; pz /= pl
-        val ex = sx + ux * a + px * h; val ey = sy + uy * a + py * h; val ez = sz + uz * a + pz * h
-        val wx = if (d > reach) sx + ux * reach else tx
-        val wy = if (d > reach) sy + uy * reach else ty
-        val wz = if (d > reach) sz + uz * reach else tz
-        limbBox(sx, sy, sz, ex, ey, ez, 0.075f, 0.18f, 0.45f, 0.85f)      // braço (manga azul)
-        limbBox(ex, ey, ez, wx, wy, wz, 0.062f, 0.93f, 0.74f, 0.62f)      // antebraço (pele)
     }
 
     private fun buildGrid(): FloatArray {
