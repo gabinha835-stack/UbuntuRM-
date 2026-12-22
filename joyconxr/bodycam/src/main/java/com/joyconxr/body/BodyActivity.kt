@@ -67,6 +67,9 @@ class BodyActivity : AppCompatActivity() {
     /** Rotação extra (graus, horário) somada à que o CameraX informa; corrige telas/janelas em que ele erra 90°. */
     @Volatile private var extraRot = 0
     private var wrongCount = 0
+    @Volatile private var lastValidMs = System.currentTimeMillis()
+    private var okCount = 0
+    private var locked = false
     private var rotCooldownMs = 0L
     private var useLite = true
     private lateinit var modelBtn: Button
@@ -145,9 +148,9 @@ class BodyActivity : AppCompatActivity() {
             prefs.edit().putString("code", c).apply()
             link.start(c); sending = true; startBtn.text = "PARAR"
         }
-        flip.setOnClickListener { front = !front; extraRot = prefs.getInt(rotKey(), 0); wrongCount = 0; bindCamera() }
+        flip.setOnClickListener { front = !front; extraRot = prefs.getInt(rotKey(), 0); wrongCount = 0; okCount = 0; locked = false; bindCamera() }
         rotBtn.setOnClickListener {
-            extraRot = (extraRot + 90) % 360; prefs.edit().putInt(rotKey(), extraRot).apply(); wrongCount = 0
+            extraRot = (extraRot + 90) % 360; prefs.edit().putInt(rotKey(), extraRot).apply(); wrongCount = 0; okCount = 0; locked = false
             status.text = "Rotação extra: $extraRot°"
         }
         modelBtn.setOnClickListener {
@@ -165,7 +168,11 @@ class BodyActivity : AppCompatActivity() {
             override fun run() {
                 val s = if (!sending) "Parado." else "Rede: ${link.status}"
                 val p = if (poseSeen) "corpo detectado" else "procurando corpo…"
-                if (landmarker != null) status.text = "$s\n$p · $fps FPS"
+                val nowT = System.currentTimeMillis()
+                if (landmarker != null && !locked && nowT - lastValidMs > 3000 && nowT > rotCooldownMs) {
+                    extraRot = (extraRot + 90) % 360; rotCooldownMs = nowT + 3000; wrongCount = 0; okCount = 0
+                }
+                if (landmarker != null) status.text = "$s\n$p · $fps FPS · giro extra $extraRot°" + (if (locked) " ✓" else "")
                 overlay.postDelayed(this, 500)
             }
         }, 500)
@@ -222,16 +229,21 @@ class BodyActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private var analyzed = 0
     private fun analyze(img: ImageProxy) {
         try {
             val lm = landmarker ?: return
             if (!firstFrameLogged) { firstFrameLogged = true; stage("primeiro quadro da câmera") }
-            val rot = (img.imageInfo.rotationDegrees + extraRot) % 360
-            val bmp = img.toBitmap()
-            lastImgW = if (rot % 180 == 0) img.width else img.height
-            lastImgH = if (rot % 180 == 0) img.height else img.width
-            val opts = ImageProcessingOptions.builder().setRotationDegrees(rot).build()
-            lm.detectAsync(BitmapImageBuilder(bmp).build(), opts, System.currentTimeMillis())
+            val rot = ((img.imageInfo.rotationDegrees + extraRot) % 360 + 360) % 360
+            var bmp = img.toBitmap()
+            // gira nós mesmos: o que o modelo recebe é exatamente o que aparece na miniatura de depuração
+            if (rot != 0) {
+                val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
+                bmp = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+            lastImgW = bmp.width; lastImgH = bmp.height
+            if (++analyzed % 3 == 0) overlay.setThumb(android.graphics.Bitmap.createScaledBitmap(bmp, 240, (240f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true))
+            lm.detectAsync(BitmapImageBuilder(bmp).build(), System.currentTimeMillis())
         } catch (_: Throwable) {
         } finally { img.close() }
     }
@@ -245,7 +257,12 @@ class BodyActivity : AppCompatActivity() {
         val lms = r.landmarks().firstOrNull()
         val wl = r.worldLandmarks().firstOrNull()
         if (lms == null || wl == null || lms.size < BodyFrame.N || wl.size < BodyFrame.N) { poseSeen = false; overlay.set(null, lastImgW, lastImgH, front); return }
-        poseSeen = true
+        fun v(i: Int) = lms[i].visibility().orElse(0f)
+        // descarta "corpos fantasma": exige os dois ombros bem visíveis e mais um ponto de apoio (nariz ou quadris)
+        if (v(11) < 0.5f || v(12) < 0.5f || (v(0) < 0.5f && (v(23) < 0.5f || v(24) < 0.5f))) {
+            poseSeen = false; overlay.set(null, lastImgW, lastImgH, front); return
+        }
+        poseSeen = true; lastValidMs = System.currentTimeMillis()
         checkUpright(lms)
         val pts = FloatArray(BodyFrame.N * 2) { if (it % 2 == 0) lms[it / 2].x() else lms[it / 2].y() }
         overlay.set(pts, lastImgW, lastImgH, front)
@@ -278,7 +295,13 @@ class BodyActivity : AppCompatActivity() {
         while (d > 180f) d -= 360f; while (d < -180f) d += 360f
         val snapped = Math.round(d / 90f) * 90
         val now = System.currentTimeMillis()
-        if (snapped == 0 || Math.abs(d - snapped) > 35f) { wrongCount = 0; return }
+        if (snapped == 0 && Math.abs(d) < 35f) {
+            wrongCount = 0
+            if (!locked && ++okCount >= 15) { locked = true; prefs.edit().putInt(rotKey(), extraRot).apply() }
+            return
+        }
+        if (Math.abs(d - snapped) > 35f) { wrongCount = 0; return }
+        okCount = 0; locked = false
         if (now < rotCooldownMs) return
         if (++wrongCount >= 10) {
             extraRot = ((extraRot + snapped) % 360 + 360) % 360
@@ -303,12 +326,24 @@ class BodyActivity : AppCompatActivity() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 6f; color = 0xFF22D3EE.toInt() }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFACC15.toInt() }
         fun set(p: FloatArray?, w: Int, h: Int, front: Boolean) { pts = p; iw = w; ih = h; mirror = front; postInvalidate() }
+        @Volatile private var thumb: android.graphics.Bitmap? = null
+        fun setThumb(b: android.graphics.Bitmap) { thumb = b; postInvalidate() }
+        private val thumbPaint = Paint().apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 3f }
         private val bones = arrayOf(
             intArrayOf(11, 12), intArrayOf(11, 13), intArrayOf(13, 15), intArrayOf(12, 14), intArrayOf(14, 16),
             intArrayOf(11, 23), intArrayOf(12, 24), intArrayOf(23, 24), intArrayOf(23, 25), intArrayOf(25, 27),
             intArrayOf(24, 26), intArrayOf(26, 28), intArrayOf(27, 31), intArrayOf(28, 32), intArrayOf(0, 11), intArrayOf(0, 12)
         )
         override fun onDraw(c: Canvas) {
+            // miniatura = exatamente a imagem que o modelo recebe (depuração de rotação)
+            thumb?.let { t ->
+                val tw = minOf(width * 0.4f, 360f); val th = tw * t.height / t.width
+                val r = android.graphics.RectF(8f, 8f, 8f + tw, 8f + th)
+                c.drawBitmap(t, null, r, null); c.drawRect(r, thumbPaint)
+                pts?.let { q ->
+                    for (b in bones) c.drawLine(8f + q[b[0] * 2] * tw, 8f + q[b[0] * 2 + 1] * th, 8f + q[b[1] * 2] * tw, 8f + q[b[1] * 2 + 1] * th, paint)
+                }
+            }
             val p = pts ?: return
             val sc = minOf(width.toFloat() / iw, height.toFloat() / ih)
             val ox = (width - iw * sc) / 2f; val oy = (height - ih * sc) / 2f
