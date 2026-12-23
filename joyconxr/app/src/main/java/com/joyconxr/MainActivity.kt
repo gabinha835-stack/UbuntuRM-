@@ -385,7 +385,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { n -> selectVrm(n) }, { n -> removeVrm(n) }),
                 BodyApp({ bodyOn }, { bodyCode() }, bodyLink, bodyState, { latestBody },
                     { setBodyOn(!bodyOn) }, { newBodyCode() }, { copyBodyCode() },
-                    { bodyArms }, { setBodyArms(!bodyArms) }, { bodyCalNeeded = true; toast("Calibrando: fique de frente para o celular 2, olhando para a frente.") }),
+                    { bodyArms }, { setBodyArms(!bodyArms) }, { bodyCalNeeded = true; toast("Calibrando: fique de frente para o celular 2, olhando para a frente.") },
+                    { bodyState.smoothLevel }, { cycleBodySmooth() }),
                 RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { micOn }, { toggleMic() }, { toggleRecording() }),
                 PongApp(),
                 AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
@@ -407,6 +408,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.dock = dk
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
         bodyArms = prefs.getBoolean("bodyArms", true)
+        bodyState.smoothLevel = prefs.getInt("bodySmooth", 2).coerceIn(0, 3)
         renderer.autoGameMode = prefs.getBoolean("autoGame", true)
         if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
         renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission()) }
@@ -1004,6 +1006,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 Anchor.WORLD, JoyConButtons(0), Pair(0f, 0f))
         }
         return Pair(make(0), make(1))
+    }
+
+    private fun cycleBodySmooth() {
+        val n = (bodyState.smoothLevel + 1) % 4
+        bodyState.smoothLevel = n
+        prefs.edit().putInt("bodySmooth", n).apply()
+        toast("Suavização do corpo: " + arrayOf("desligada", "leve", "média", "forte")[n] + (if (n == 3) " (mais firme, com um pouco mais de atraso)" else ""))
     }
 
     private fun setBodyArms(on: Boolean) {

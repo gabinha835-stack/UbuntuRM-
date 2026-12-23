@@ -32,12 +32,47 @@ class BodyState {
     val armDir = arrayOf(floatArrayOf(0f, 0f, -1f), floatArrayOf(0f, 0f, -1f))
     @Volatile var armSeen = longArrayOf(0L, 0L)
     private val armInit = booleanArrayOf(false, false)
+    /** Suavização do receptor (filtro One Euro nos 33 pontos): 0 desligado, 1 leve, 2 médio, 3 forte. */
+    @Volatile var smoothLevel = 2
+    private val sx = FloatArray(BodyFrame.N * 3)
+    private val sdx = FloatArray(BodyFrame.N * 3)
+    private var sInit = false
+    private var sLastT = 0L
+
+    private fun alphaFor(cutoff: Float, dt: Float): Float { val tau = 1f / (2f * Math.PI.toFloat() * cutoff); return 1f / (1f + tau / dt) }
+
+    /**
+     * One Euro: parado, corta forte (some a tremedeira); em movimento rápido, abre (sem atraso).
+     * Roda no quadro recebido, antes de calcular braços e pernas, então tudo que sai daqui fica mais firme.
+     */
+    private fun smooth(f: BodyFrame) {
+        val lv = smoothLevel
+        if (lv <= 0) { sInit = false; return }
+        val (minC, beta) = when (lv) { 1 -> 3.0f to 15f; 2 -> 1.5f to 8f; else -> 0.8f to 4f }
+        val t = if (f.timeMs > 0L) f.timeMs else System.currentTimeMillis()
+        val dt = ((t - sLastT).coerceIn(5L, 200L)) / 1000f
+        if (!sInit || t < sLastT - 2000) {
+            System.arraycopy(f.p, 0, sx, 0, sx.size); java.util.Arrays.fill(sdx, 0f); sInit = true; sLastT = t; return
+        }
+        sLastT = t
+        val ad = alphaFor(1.0f, dt)
+        for (i in sx.indices) {
+            // pontos pouco visíveis seguem mais devagar para não "arrastar" lixo
+            val d = (f.p[i] - sx[i]) / dt
+            sdx[i] += (d - sdx[i]) * ad
+            val cutoff = minC + beta * Math.abs(sdx[i])
+            sx[i] += (f.p[i] - sx[i]) * alphaFor(cutoff, dt)
+            f.p[i] = sx[i]
+        }
+    }
+
     private var count = 0
     private var t0 = 0L
 
     fun active() = System.currentTimeMillis() - lastMs < 700
 
     fun update(f: BodyFrame) {
+        smooth(f)
         val p = f.p
         // giro dos quadris: vetor quadril esquerdo -> direito da pessoa (+X quando de frente)
         if (f.vis[BodyFrame.L_HIP] >= 0.5f && f.vis[BodyFrame.R_HIP] >= 0.5f) {
@@ -67,7 +102,7 @@ class BodyState {
             dx = rx; dz = rz
             val l = Math.sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
             if (l < 0.05f) return
-            val k = 0.5f
+            val k = if (smoothLevel > 0) 0.85f else 0.5f
             legs[out] += (dx / l - legs[out]) * k
             legs[out + 1] += (dy / l - legs[out + 1]) * k
             legs[out + 2] += (dz / l - legs[out + 2]) * k
@@ -113,7 +148,7 @@ class BodyState {
                 if (dist > 0.5f && glitch[side] < 4 && armValid(side)) { glitch[side]++; continue }
                 glitch[side] = 0
                 // suavização adaptativa: parado = estável, rápido = sem atraso
-                val a = (0.25f + (dist / dt) * 0.35f).coerceIn(0.25f, 0.9f)
+                val a = if (smoothLevel > 0) 0.9f else (0.25f + (dist / dt) * 0.35f).coerceIn(0.25f, 0.9f)
                 for (k in 0..2) { wristPos[side][k] += (e[k] - wristPos[side][k]) * a; armDir[side][k] += (d[k] - armDir[side][k]) * a }
             }
             armLastMs[side] = System.currentTimeMillis()

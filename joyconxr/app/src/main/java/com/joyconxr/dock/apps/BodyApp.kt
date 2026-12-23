@@ -21,7 +21,9 @@ class BodyApp(
     private val onCopy: () -> Unit,
     private val armsOn: () -> Boolean,
     private val onToggleArms: () -> Unit,
-    private val onCalibrate: () -> Unit
+    private val onCalibrate: () -> Unit,
+    private val smoothLevel: () -> Int,
+    private val onSmooth: () -> Unit
 ) : PanelApp("body", "Corpo", 0xFF06B6D4.toInt(), "C") {
 
     override val renderIntervalMs: Long = 66L
@@ -46,6 +48,8 @@ class BodyApp(
         c.drawText(code().chunked(4).joinToString(" "), 24f, 244f, p); p.isFakeBoldText = false
         btn(c, "copy", 24f, 266f, 190f, 322f, 0xFF4F46E5.toInt(), "COPIAR", 22f)
         btn(c, "new", 200f, 266f, 380f, 322f, 0xFF7C3AED.toInt(), "NOVO CÓDIGO", 20f)
+        val sm = smoothLevel()
+        btn(c, "smooth", 340f, 74f, 560f, 142f, if (sm > 0) 0xFF0E7490.toInt() else 0xFF334155.toInt(), "SUAVIZAR: " + arrayOf("OFF", "LEVE", "MÉDIO", "FORTE")[sm.coerceIn(0, 3)], 20f)
         val arms = armsOn()
         btn(c, "arms", 24f, 336f, 330f, 396f, if (arms) 0xFF15803D.toInt() else 0xFF334155.toInt(), if (arms) "BRAÇOS = CONTROLES" else "BRAÇOS DESLIGADOS", 19f)
         btn(c, "cal", 340f, 336f, 520f, 396f, 0xFFB45309.toInt(), "CALIBRAR", 22f)
@@ -98,6 +102,6 @@ class BodyApp(
     override fun onPointer(x: Float, y: Float, action: Int) {
         hover = hits.entries.firstOrNull { it.value.contains(x, y) }?.key ?: ""
         if (action != DOWN || hover.isEmpty()) return
-        when (hover) { "toggle" -> onToggle(); "new" -> onNewCode(); "copy" -> onCopy(); "arms" -> onToggleArms(); "cal" -> onCalibrate() }
+        when (hover) { "toggle" -> onToggle(); "new" -> onNewCode(); "copy" -> onCopy(); "arms" -> onToggleArms(); "cal" -> onCalibrate(); "smooth" -> onSmooth() }
     }
 }
