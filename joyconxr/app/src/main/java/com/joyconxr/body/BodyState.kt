@@ -120,7 +120,7 @@ class BodyState {
     }
 
     /** O braço [side] (0 = esquerdo, 1 = direito) está sendo visto agora? */
-    fun armValid(side: Int) = System.currentTimeMillis() - armSeen[side] < 400
+    fun armValid(side: Int) = System.currentTimeMillis() - armSeen[side] < 800
 
     private fun updateArms(f: BodyFrame) {
         val p = f.p
@@ -132,9 +132,12 @@ class BodyState {
         for (side in 0..1) {
             val sh = if (side == 0) 11 else 12; val el = if (side == 0) 13 else 14
             val wr = if (side == 0) 15 else 16; val ix = if (side == 0) 19 else 20
-            if (f.vis[wr] < 0.45f || f.vis[el] < 0.4f || f.vis[sh] < 0.3f) continue
+            // braço esticado para a câmera: pulso/cotovelo ficam escondidos e a visibilidade cai; aceita bem menos confiança
+            // (antes 0.45/0.4 descartava justamente o golpe com o braço à frente)
+            if (f.vis[wr] < 0.2f || f.vis[sh] < 0.2f) continue
+            val elbowOk = f.vis[el] >= 0.2f
             val e = FloatArray(3); val u1 = FloatArray(3); val u2 = FloatArray(3)
-            for (k in 0..2) { e[k] = p[wr * 3 + k] - ref[k]; u1[k] = p[wr * 3 + k] - p[el * 3 + k] }
+            for (k in 0..2) { e[k] = p[wr * 3 + k] - ref[k]; u1[k] = p[wr * 3 + k] - p[(if (elbowOk) el else sh) * 3 + k] }
             norm3(u1)
             if (f.vis[ix] >= 0.3f) { for (k in 0..2) u2[k] = p[ix * 3 + k] - p[wr * 3 + k]; norm3(u2) } else for (k in 0..2) u2[k] = u1[k]
             val d = FloatArray(3) { u1[it] * 0.6f + u2[it] * 0.4f }; norm3(d)
