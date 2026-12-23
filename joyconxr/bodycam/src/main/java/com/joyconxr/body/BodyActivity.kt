@@ -90,6 +90,9 @@ class BodyActivity : AppCompatActivity() {
     private var useLite = true
     private var useGpu = false
     private lateinit var modelBtn: Button
+    /** Rotação já definida (travada com o corpo em pé, ou escolhida no GIRAR): nunca mais gira sozinha. */
+    private fun rotDone() = prefs.getBoolean(rotKey() + "_ok", false)
+    private var autoSteps = 0
     private fun rotKey() = when (source) { 1 -> "rot_front"; 2 -> "rot_usb"; else -> "rot_back" }
 
     private lateinit var prefs: android.content.SharedPreferences
@@ -176,9 +179,9 @@ class BodyActivity : AppCompatActivity() {
             prefs.edit().putString("code", c).apply()
             link.start(c); sending = true; startBtn.text = "PARAR"
         }
-        flip.setOnClickListener { source = (source + 1) % 3; flip.text = arrayOf("CÂMERA: TRASEIRA", "CÂMERA: FRONTAL", "CÂMERA: USB")[source]; extraRot = prefs.getInt(rotKey(), 0); wrongCount = 0; okCount = 0; locked = false; bindCamera() }
+        flip.setOnClickListener { source = (source + 1) % 3; flip.text = arrayOf("CÂMERA: TRASEIRA", "CÂMERA: FRONTAL", "CÂMERA: USB")[source]; extraRot = prefs.getInt(rotKey(), 0); autoSteps = 0; wrongCount = 0; okCount = 0; locked = false; bindCamera() }
         rotBtn.setOnClickListener {
-            extraRot = (extraRot + 90) % 360; prefs.edit().putInt(rotKey(), extraRot).apply(); wrongCount = 0; okCount = 0; locked = false
+            extraRot = (extraRot + 90) % 360; prefs.edit().putInt(rotKey(), extraRot).putBoolean(rotKey() + "_ok", true).apply(); wrongCount = 0; okCount = 0; locked = false
             status.text = "Rotação extra: $extraRot°"
         }
         gpuBtn.setOnClickListener {
@@ -205,8 +208,9 @@ class BodyActivity : AppCompatActivity() {
                 val s = if (!sending) "Parado." else "Rede: ${link.status}"
                 val p = if (poseSeen) "corpo detectado" else "procurando corpo…"
                 val nowT = System.currentTimeMillis()
-                if (landmarker != null && !locked && nowT - lastValidMs > 3000 && nowT > rotCooldownMs) {
-                    extraRot = (extraRot + 90) % 360; rotCooldownMs = nowT + 3000; wrongCount = 0; okCount = 0
+                if (landmarker != null && !locked && !rotDone() && autoSteps < 4 && nowT - lastValidMs > 3000 && nowT > rotCooldownMs) {
+                    // procura a rotação certa no máximo uma volta; depois para (não gira mais sozinho)
+                    extraRot = (extraRot + 90) % 360; autoSteps++; rotCooldownMs = nowT + 3000; wrongCount = 0; okCount = 0
                 }
                 if (landmarker != null) status.text = (if (source == 2) usbMsg + "\n" else "") + "$s\n$p · $fps FPS · giro extra $extraRot°" + (if (locked) " ✓" else "")
                 overlay.postDelayed(this, 500)
@@ -385,6 +389,7 @@ class BodyActivity : AppCompatActivity() {
      * vários quadros seguidos, a rotação está errada: soma a correção (múltiplo de 90°) e guarda.
      */
     private fun checkUpright(lms: List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>) {
+        if (rotDone()) return
         fun v(i: Int) = lms[i].visibility().orElse(0f)
         if (v(11) < 0.5f || v(12) < 0.5f || v(23) < 0.5f || v(24) < 0.5f) return
         val w = lastImgW.toFloat(); val h = lastImgH.toFloat()
@@ -397,7 +402,7 @@ class BodyActivity : AppCompatActivity() {
         val now = System.currentTimeMillis()
         if (snapped == 0 && Math.abs(d) < 35f) {
             wrongCount = 0
-            if (!locked && ++okCount >= 15) { locked = true; prefs.edit().putInt(rotKey(), extraRot).apply() }
+            if (!locked && ++okCount >= 15) { locked = true; autoSteps = 0; prefs.edit().putInt(rotKey(), extraRot).putBoolean(rotKey() + "_ok", true).apply() }
             return
         }
         if (Math.abs(d - snapped) > 35f) { wrongCount = 0; return }
