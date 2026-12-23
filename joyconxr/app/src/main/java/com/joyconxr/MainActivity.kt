@@ -233,6 +233,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     // anti-deriva: quando o aparelho está (quase) parado, o giro lateral que o sensor ainda "mede" é deriva e é descartado
     @Volatile private var antiDrift = true
     private var yawComp = 0f
+    private var driftAbs = 0f          // soma da deriva descartada (graus), para o diagnóstico
+    private var driftSince = 0L
     private var anchorPhi = 0f
     private var anchorPitch = 0f
     private var anchorNs = 0L
@@ -1232,6 +1234,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         out += "Aparelho: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · ABI ${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}"
         fun has(t: Int) = if (sm.getDefaultSensor(t) != null) "sim" else "não"
         out += "Sensores: giroscópio ${has(android.hardware.Sensor.TYPE_GYROSCOPE)}, acelerômetro ${has(android.hardware.Sensor.TYPE_ACCELEROMETER)}, bússola ${has(android.hardware.Sensor.TYPE_MAGNETIC_FIELD)}"
+        val dMin = if (driftSince == 0L) 0f else driftAbs / ((SystemClock.elapsedRealtime() - driftSince) / 60000f).coerceAtLeast(0.05f)
+        out += "Deriva descartada: %.1f°/min (anti-deriva ${if (antiDrift) "on" else "off"})".format(dMin)
         out += "Cabeça: $headMode · $headHz Hz · tela cheia: ${if (renderer.stereo) "VR Box" else "mono"}"
         out += "Controles Bluetooth: ESQ ${if (gamepad.leftPresent) "ok" else "—"} · DIR ${if (gamepad.rightPresent) "ok" else "—"} · último: ${gamepad.lastEvent}"
         out += "Rastreio: cor ${if (colorEnabled) "on" else "off"} · mãos ${if (handTracker != null) "disponível" else "indisponível"} · OpenCV ${if (openCvOk) "ok" else "falhou"}"
@@ -1807,7 +1811,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 while (dPhi > 180f) dPhi -= 360f
                 while (dPhi < -180f) dPhi += 360f
                 val speed = Math.hypot(dPhi.toDouble(), (pitch - anchorPitch).toDouble()).toFloat() / dt
-                if (speed < 3.0f) yawComp -= dPhi            // quase parado: o giro lateral medido é deriva
+                if (speed < 5.0f) {                           // quase parado (até 5°/s): o giro lateral medido é deriva
+                    yawComp -= dPhi
+                    if (driftSince == 0L) driftSince = SystemClock.elapsedRealtime()
+                    driftAbs += Math.abs(dPhi)
+                }
                 anchorPhi = phi; anchorPitch = pitch; anchorNs = nowNs
             }
         }
