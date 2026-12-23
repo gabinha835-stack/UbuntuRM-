@@ -186,8 +186,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         )
         val btn = intArrayOf((tp?.maskLeft ?: 0) or gamepad.buttonsLeft().raw, (tp?.maskRight ?: 0) or gamepad.buttonsRight().raw)
         fun pose(side: Int): HandPose {
-            aimYaw[side] = (aimYaw[side] - st[side].first * 70f * dt).coerceIn(-55f, 55f)      // direita = gira para a direita
-            aimPitch[side] = (aimPitch[side] + st[side].second * 55f * dt).coerceIn(-45f, 45f)
+            aimYaw[side] = (aimYaw[side] - st[side].first * 170f * dt).coerceIn(-75f, 75f)      // direita = gira para a direita
+            aimPitch[side] = (aimPitch[side] + st[side].second * 135f * dt).coerceIn(-60f, 60f)
             val hy = Math.toRadians(aimYaw[side].toDouble()) / 2.0
             val hp = Math.toRadians(aimPitch[side].toDouble()) / 2.0
             val qz = Quaternion(Math.cos(hy).toFloat(), 0f, 0f, Math.sin(hy).toFloat())
