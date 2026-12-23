@@ -74,3 +74,19 @@ jobs:
           gh release upload dayly-latest Dayly-debug.apk --clobber
           cp joyconxr/bodycam/build/outputs/apk/debug/bodycam-debug.apk DaylyBody-debug.apk
           gh release upload dayly-latest DaylyBody-debug.apk --clobber
+
+      - name: Publicar também numa release única (link novo a cada build, sem cache)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: |
+          TAG="dayly-build-${{ github.run_number }}"
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "Dayly build ${{ github.run_number }}" \
+            --notes "Build ${{ github.run_number }} (commit ${GITHUB_SHA::7}). Baixe os dois APKs." \
+            Dayly-debug.apk DaylyBody-debug.apk
+          # mantém só as 3 builds mais recentes
+          for t in $(gh release list --limit 50 --json tagName --jq '.[].tagName' | grep '^dayly-build-' | sort -t- -k3 -n -r | tail -n +4); do
+            gh release delete "$t" --cleanup-tag -y || true
+          done
