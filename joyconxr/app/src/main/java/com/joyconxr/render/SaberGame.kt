@@ -11,6 +11,7 @@ import android.opengl.Matrix
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -47,11 +48,23 @@ class SaberGame {
         private set
 
     @Volatile private var cmdStartBpm = 0
+    @Volatile private var cmdSong: Pair<SongData, Int>? = null
+    private var song: SongData? = null
+    private var songTimes = FloatArray(0)
+    private var songStr = FloatArray(0)
+    private var songIdx = 0
+    @Volatile var songName = ""
+        private set
+    private var songWriter: Thread? = null
+    @Volatile private var songStop = false
     @Volatile private var cmdStop = false
 
     /** Chamado da UI: inicia uma partida no BPM dado (90/120/150). */
     fun requestStart(bpm: Int) { cmdStartBpm = bpm }
     fun requestStop() { cmdStop = true }
+
+    /** Inicia uma partida com música própria; [bpm] só escolhe a dificuldade (90 fácil, 120 normal, 150 difícil). */
+    fun requestStartSong(data: SongData, bpm: Int) { cmdSong = Pair(data, bpm) }
 
     private class Note(var x: Float, var y: Float, var z: Float, val color: Int)
     private class Spark(var x: Float, var y: Float, var z: Float,
@@ -97,6 +110,7 @@ class SaberGame {
     fun update(dt0: Float, paused: Boolean, mL: FloatArray, mR: FloatArray) {
         val sb = cmdStartBpm
         if (sb != 0) { cmdStartBpm = 0; begin(sb) }
+        cmdSong?.let { cmdSong = null; begin(it.second, it.first) }
         if (cmdStop) { cmdStop = false; finish(false) }
         if (!active) return
 
@@ -121,9 +135,20 @@ class SaberGame {
         songTime += dt
         flash = (flash - dt * 3f).coerceAtLeast(0f)
         // gera notas no ritmo
-        while (songTime >= nextBeat * beatDur) { spawnBeat(nextBeat); nextBeat++ }
+        if (song == null) {
+            while (songTime >= nextBeat * beatDur) { spawnBeat(nextBeat); nextBeat++ }
+        } else {
+            while (songIdx < songTimes.size && songTime >= songTimes[songIdx]) { spawnSongNote(songStr[songIdx]); songIdx++ }
+            // fim da música: sem blocos pendentes nem na tela
+            if (songIdx >= songTimes.size && notes.isEmpty() && songTime > LEAD + (song?.durationSec ?: 0f) + 1f) {
+                finish(true); return
+            }
+        }
         // a música começa quando a primeira nota chega
-        if (!audioStarted && songTime >= LEAD) { audioStarted = true; audio?.play() }
+        if (!audioStarted && songTime >= LEAD) {
+            audioStarted = true; audio?.play()
+            song?.let { startSongWriter(it) }
+        }
 
         val it = notes.iterator()
         while (it.hasNext()) {
@@ -146,17 +171,30 @@ class SaberGame {
         hudDirty = true
     }
 
-    private fun begin(b: Int) {
+    private fun begin(b: Int, data: SongData? = null) {
         finish(false)
         bpm = b
         beatDur = 60f / b
+        song = data
+        songName = data?.name ?: ""
+        if (data != null) {
+            val gap = when { b <= 90 -> 0.75f; b <= 120 -> 0.45f; else -> 0.28f }
+            songTimes = data.pick(gap)
+            songStr = FloatArray(songTimes.size) { i ->
+                // força da batida mais próxima (para decidir quando vira par de blocos)
+                var best = 0f
+                for (k in data.onsetTimes.indices) if (abs(data.onsetTimes[k] - songTimes[i]) < 1e-3f) { best = data.onsetStrength[k]; break }
+                best
+            }
+            songIdx = 0
+        } else { songTimes = FloatArray(0); songStr = FloatArray(0) }
         rnd = java.util.Random(b.toLong() * 7919L)
         notes.clear(); sparks.clear()
         score = 0; combo = 0; maxCombo = 0; hits = 0; misses = 0; health = 1f
         songTime = 0f; nextBeat = 0; lastColor = 1; flash = 0f
         tipValid[0] = false; tipValid[1] = false
         over = false; active = true; audioStarted = false; audioPaused = false
-        audio = try { buildAudio(b) } catch (e: Throwable) { null }
+        audio = try { if (data != null) buildSongTrack(data) else buildAudio(b) } catch (e: Throwable) { null }
         hudDirty = true
     }
 
@@ -178,6 +216,12 @@ class SaberGame {
             r < 0.75f -> { lastColor = 1 - lastColor; spawn(lastColor) }    // nota única, alterna a mão
             else -> { spawn(0); spawn(1) }                      // par
         }
+    }
+
+    private fun spawnSongNote(strength: Float) {
+        val r = rnd.nextFloat()
+        if (strength > 0.8f && r < 0.35f) { spawn(0); spawn(1) }
+        else { lastColor = 1 - lastColor; spawn(lastColor) }
     }
 
     private fun spawn(color: Int) {
@@ -383,6 +427,35 @@ class SaberGame {
         return track
     }
 
+    /** Faixa em modo stream: o PCM da música vai sendo escrito por uma thread própria. */
+    private fun buildSongTrack(d: SongData): AudioTrack {
+        val mask = if (d.channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+        val min = AudioTrack.getMinBufferSize(d.sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT)
+        return AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(d.sampleRate).setChannelMask(mask).build())
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(max(min * 4, 32768))
+            .build()
+    }
+
+    private fun startSongWriter(d: SongData) {
+        val tr = audio ?: return
+        songStop = false
+        songWriter = Thread({
+            var pos = 0
+            val chunk = 4096
+            while (!songStop && pos < d.pcm.size) {
+                val n = minOf(chunk, d.pcm.size - pos)
+                val w = try { tr.write(d.pcm, pos, n) } catch (_: Throwable) { -1 }
+                if (w <= 0) { if (songStop) break; try { Thread.sleep(5) } catch (_: InterruptedException) { break }; continue }
+                pos += w
+            }
+        }, "saber-song").apply { isDaemon = true; start() }
+    }
+
     private fun add(buf: FloatArray, i: Int, v: Float) { if (i in buf.indices) buf[i] += v }
 
     private fun setAudioPaused(p: Boolean) {
@@ -393,6 +466,10 @@ class SaberGame {
     }
 
     private fun releaseAudio() {
+        songStop = true
+        audio?.let { try { it.pause(); it.flush() } catch (_: Throwable) {} }
+        try { songWriter?.join(400) } catch (_: Throwable) {}
+        songWriter = null
         audio?.let { try { it.stop() } catch (_: Throwable) {}; it.release() }
         audio = null; audioStarted = false
     }

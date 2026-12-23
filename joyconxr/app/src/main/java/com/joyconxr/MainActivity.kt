@@ -74,6 +74,8 @@ import com.joyconxr.render.VrmModel
 import com.joyconxr.dock.apps.RecorderApp
 import com.joyconxr.dock.apps.AboutApp
 import com.joyconxr.render.SceneRecorder
+import com.joyconxr.render.SongLoader
+import com.joyconxr.render.SongData
 import com.joyconxr.dock.apps.StoreApp
 import com.joyconxr.dock.apps.AccountApp
 import com.joyconxr.dock.apps.TutorialApp
@@ -339,8 +341,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 SettingsApp(cfgItems, listOf("Rastreio", "Calibração", "Entrada", "Tela")),
                 SaberApp(
                     renderer.game,
-                    { bpm -> renderer.game.requestStart(bpm); dock?.visible = false },
-                    { renderer.game.requestStop() }
+                    { bpm -> playSaber(bpm) },
+                    { renderer.game.requestStop() },
+                    { songFiles() }, { prefs.getString("saberSong", "") ?: "" },
+                    { n -> prefs.edit().putString("saberSong", n).apply(); songMsg = "" },
+                    { try { songZipPicker.launch(arrayOf("*/*")) } catch (_: Throwable) { toast("Não consegui abrir o seletor de arquivos.") } },
+                    { n -> removeSong(n) }, { songMsg }
                 ),
                 HandsApp(
                     auraFrame,
@@ -1098,6 +1104,104 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) toast("Sem permissão do microfone: gravando sem áudio.")
         renderer.recReq = 1
+    }
+
+    // ------------------------------------------------------------------ músicas do Day Saber
+
+    @Volatile private var songMsg = ""
+    @Volatile private var songBusy = false
+    private var songCache: Pair<String, SongData>? = null
+    private fun songDir() = java.io.File(filesDir, "songs").also { it.mkdirs() }
+    private fun songFiles(): List<String> =
+        (songDir().listFiles()?.map { it.name } ?: emptyList()).sortedBy { it.lowercase() }
+
+    private val songZipPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) importSongs(uri) }
+
+    /** Aceita um ZIP com músicas (ou um arquivo de áudio solto). Só copia arquivos de áudio, com limites de tamanho. */
+    private fun importSongs(uri: android.net.Uri) {
+        if (songBusy) return
+        songBusy = true; songMsg = "Importando…"
+        Thread {
+            try {
+                val exts = setOf("mp3", "m4a", "ogg", "wav", "aac", "flac")
+                var count = 0; var total = 0L
+                val maxTotal = 400L * 1024 * 1024; val maxOne = 80L * 1024 * 1024
+                fun safeName(raw: String): String {
+                    val base = raw.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_").trim().take(70)
+                    return if (base.isEmpty()) "musica.mp3" else base
+                }
+                fun uniq(name: String): java.io.File {
+                    var f = java.io.File(songDir(), name); var i = 1
+                    val stem = name.substringBeforeLast('.'); val ext = name.substringAfterLast('.', "")
+                    while (f.exists()) { f = java.io.File(songDir(), "$stem ($i).$ext"); i++ }
+                    return f
+                }
+                fun copyLimited(input: java.io.InputStream, dst: java.io.File): Boolean {
+                    var n = 0L
+                    dst.outputStream().use { o ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val r = input.read(buf); if (r < 0) break
+                            n += r
+                            if (n > maxOne || total + n > maxTotal) { o.close(); dst.delete(); return false }
+                            o.write(buf, 0, r)
+                        }
+                    }
+                    total += n; return true
+                }
+                val head = ByteArray(4)
+                val isZip = contentResolver.openInputStream(uri)?.use { it.read(head) == 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() } == true
+                if (isZip) {
+                    contentResolver.openInputStream(uri)?.use { raw ->
+                        java.util.zip.ZipInputStream(raw.buffered()).use { zin ->
+                            while (count < 60) {
+                                val e = zin.nextEntry ?: break
+                                if (e.isDirectory) continue
+                                val nm = safeName(e.name)
+                                if (nm.substringAfterLast('.', "").lowercase() !in exts) continue
+                                val dst = uniq(nm)
+                                if (copyLimited(zin, dst)) count++
+                            }
+                        }
+                    }
+                } else {
+                    val nm = safeName(uri.lastPathSegment ?: "musica.mp3").let { if (it.substringAfterLast('.', "").lowercase() in exts) it else "$it.mp3" }
+                    contentResolver.openInputStream(uri)?.use { if (copyLimited(it, uniq(nm))) count++ }
+                }
+                songMsg = if (count > 0) "$count música(s) adicionada(s)." else "Nenhuma música válida no arquivo (mp3, m4a, ogg, wav)."
+                if (count > 0 && (prefs.getString("saberSong", "") ?: "").isEmpty()) songFiles().firstOrNull()?.let { prefs.edit().putString("saberSong", it).apply() }
+            } catch (e: Throwable) { songMsg = "Falha ao importar: ${e.javaClass.simpleName}" }
+            finally { songBusy = false }
+        }.start()
+    }
+
+    private fun removeSong(name: String) {
+        java.io.File(songDir(), name).delete()
+        if (songCache?.first == name) songCache = null
+        prefs.edit().putString("saberSong", "").apply()
+        songMsg = "Removida."
+    }
+
+    /** Toca com a música escolhida (decodifica e acha as batidas antes) ou com a batida sintetizada. */
+    private fun playSaber(bpm: Int) {
+        val name = prefs.getString("saberSong", "") ?: ""
+        val file = java.io.File(songDir(), name)
+        if (name.isEmpty() || !file.exists()) { renderer.game.requestStart(bpm); dock?.visible = false; return }
+        if (songBusy) return
+        songBusy = true
+        Thread {
+            try {
+                val cached = songCache?.takeIf { it.first == name }?.second
+                val data = cached ?: SongLoader.load(file) { m -> songMsg = m }.also { songCache = Pair(name, it) }
+                songMsg = "Tocando: ${data.name} (${data.onsetTimes.size} batidas achadas)"
+                renderer.game.requestStartSong(data, bpm)
+                runOnUiThread { dock?.visible = false }
+            } catch (e: Throwable) {
+                songMsg = "Não consegui abrir essa música (${e.message ?: e.javaClass.simpleName})."
+            } finally { songBusy = false }
+        }.start()
     }
 
     private fun appVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (_: Throwable) { "?" }
