@@ -137,6 +137,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var overlay: FrameLayout
     private val renderer = VRRenderer()
     private lateinit var rootLayout: FrameLayout
+    private var fsBtn: android.widget.Button? = null
+    private var introView: android.widget.VideoView? = null
     private var dock: Dock? = null
     private var touchDownAt = 0L
 
@@ -394,6 +396,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         dock = dk
         catalog.attach(dk)
         if (!prefs.getBoolean("tutorialDone", false)) { dk.visible = true; dk.openId("tutorial") }
+        setStereo(true, quiet = true)               // já abre no modo VR Box (sem a tela de início)
+        if (savedInstanceState == null) showIntro()
         renderer.dock = dk
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
         bodyArms = prefs.getBoolean("bodyArms", true)
@@ -468,6 +472,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    /** Vídeo de abertura (res/raw/intro.mp4) por cima de tudo; toque para pular. */
+    private fun showIntro() {
+        try {
+            val vv = android.widget.VideoView(this)
+            introView = vv
+            val box = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); isClickable = true }
+            box.addView(vv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+            fun end() { try { vv.stopPlayback() } catch (_: Throwable) {}; (box.parent as? ViewGroup)?.removeView(box); introView = null }
+            box.setOnClickListener { end() }
+            vv.setOnCompletionListener { end() }
+            vv.setOnErrorListener { _, _, _ -> end(); true }
+            vv.setVideoURI(android.net.Uri.parse("android.resource://$packageName/raw/intro"))
+            rootLayout.addView(box, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            vv.start()
+        } catch (_: Throwable) { introView = null }
+    }
+
     private fun buildUi() {
         val root = FrameLayout(this)
         rootLayout = root
@@ -483,18 +504,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         renderer.tapDown = false
-                        if (renderer.stereo && SystemClock.uptimeMillis() - touchDownAt > 800) setStereo(false)
                     }
                 }
                 true
             }
         }
         root.addView(glView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        touchPad = TouchControls(this) { setFullscreen(false) }.also {
+        touchPad = TouchControls(this) { setFullscreen(false); setStereo(true) }.also {
             it.visibility = View.GONE
             root.addView(it, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
+        fsBtn = android.widget.Button(this).apply {
+            text = "⛶ TELA CHEIA"; textSize = 12f; setTextColor(Color.WHITE); isAllCaps = false
+            setBackgroundColor(0x99111827.toInt()); visibility = View.GONE
+            setOnClickListener { setFullscreen(true) }
+        }
+        root.addView(fsBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).also { it.topMargin = dp(6) })
         overlay = FrameLayout(this)
         hud = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -641,6 +668,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun setFullscreen(on: Boolean) = runOnUiThread {
         fullscreen = on
         renderer.stereo = false
+        fsBtn?.visibility = View.GONE
         overlay.visibility = if (on) View.GONE else View.VISIBLE
         touchPad?.let { it.visibility = if (on) View.VISIBLE else View.GONE; if (!on) it.releaseAll() }
         renderer.dpadMove = on
@@ -664,11 +692,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun setStereo(on: Boolean) {
+    private fun setStereo(on: Boolean, quiet: Boolean = false) {
         if (on && fullscreen) setFullscreen(false)
         renderer.stereo = on
         overlay.visibility = if (on) View.GONE else View.VISIBLE
-        if (on) toast("Segure a tela por 1 s para sair do modo VR. Toque = clique no dock.")
+        fsBtn?.visibility = if (on) View.VISIBLE else View.GONE
+        if (on && !quiet) toast("Modo VR Box. Toque = clique no dock. Botão ⛶ no topo = tela cheia com controles.")
     }
 
     private fun toast(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }

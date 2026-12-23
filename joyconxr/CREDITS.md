@@ -10,6 +10,7 @@ Esses nomes aparecem apenas para dizer com o que o app é compatível ou parecid
 |---|---|---|
 | Modelo 3D do controle (`game_controller.glb`) | Gabinha (feito a partir de desenho de referência dela) | autoral |
 | Sala 360° (`env/sala.jpg`) | **PREENCHER**: endereço da página, autor e licença (guarde uma captura da página) | **PREENCHER** (esperado: CC0 / domínio público) |
+| Vídeo de abertura (`res/raw/intro.mp4`) | fornecido por Gabinha | autoral (confirmar) |
 | Jogo de sabres ("Day Saber") | Gabinha | autoral |
 | Modelo de pose e de mãos do MediaPipe | Google (baixados no build) | Apache 2.0 |
 
