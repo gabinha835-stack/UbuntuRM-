@@ -410,6 +410,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         bodyArms = prefs.getBoolean("bodyArms", true)
         bodyState.smoothLevel = prefs.getInt("bodySmooth", 2).coerceIn(0, 3)
         renderer.autoGameMode = prefs.getBoolean("autoGame", true)
+        renderer.extEnabled = prefs.getBoolean("tvOut", true)
+        renderer.onExtStatus = { m -> toast(m) }
+        setupTvOutput()
         if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
         renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission()) }
         micOn = prefs.getBoolean("recMic", true); renderer.recMuted = !micOn
@@ -574,6 +577,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (handTracker == null) { toast("MediaPipe indisponível: sem modo mãos."); return@cfg }
             toggleHandMode()
             b.text = if (handMode) "MODO MÃOS: ON" else "MODO MÃOS: OFF"
+        }
+        cfg("Tela", "SAÍDA TV 16:9: ${if (prefs.getBoolean("tvOut", true)) "ON" else "OFF"}") { b ->
+            val on = !renderer.extEnabled
+            renderer.extEnabled = on
+            prefs.edit().putBoolean("tvOut", on).apply()
+            b.text = if (on) "SAÍDA TV 16:9: ON" else "SAÍDA TV 16:9: OFF"
+            if (on) refreshTvDisplay() else toast("Saída para TV desligada.")
         }
         cfg("Rastreio", "MODO JOGO: ${if (prefs.getBoolean("autoGame", true)) "ON" else "OFF"}") { b ->
             val on = !renderer.autoGameMode
@@ -1868,8 +1878,47 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         glView.onPause()
     }
 
+    // ---- TV / segunda tela: o celular fica em VR Box, a TV recebe 16:9
+    private var tvPresentation: com.joyconxr.ui.TvPresentation? = null
+    private var tvListener: android.hardware.display.DisplayManager.DisplayListener? = null
+
+    private fun setupTvOutput() {
+        val dm = getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+        tvListener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) { runOnUiThread { refreshTvDisplay() } }
+            override fun onDisplayRemoved(id: Int) { runOnUiThread { refreshTvDisplay() } }
+            override fun onDisplayChanged(id: Int) {}
+        }
+        dm.registerDisplayListener(tvListener, null)
+        refreshTvDisplay()
+    }
+
+    private fun refreshTvDisplay() {
+        try {
+            val d = if (renderer.extEnabled) com.joyconxr.ui.TvPresentation.findDisplay(this) else null
+            val cur = tvPresentation
+            if (d == null) {
+                cur?.dismiss(); tvPresentation = null
+                renderer.extSurface = null
+                return
+            }
+            if (cur != null && cur.display.displayId == d.displayId) return
+            cur?.dismiss()
+            val p = com.joyconxr.ui.TvPresentation(this, d) { surf, w, h ->
+                renderer.extW = w; renderer.extH = h; renderer.extSurface = surf
+            }
+            tvPresentation = p
+            p.show()
+        } catch (e: Throwable) {
+            toast("TV: " + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        try { tvListener?.let { (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).unregisterDisplayListener(it) } } catch (_: Throwable) {}
+        try { tvPresentation?.dismiss() } catch (_: Throwable) {}
+        renderer.extSurface = null
         dock?.stop()
         cameraSource?.stop()
         renderer.game.release()

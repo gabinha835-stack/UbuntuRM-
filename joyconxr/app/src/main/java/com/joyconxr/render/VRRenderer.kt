@@ -393,6 +393,46 @@ class VRRenderer : GLSurfaceView.Renderer {
             drawScene(head, drawHead = !firstPerson)
         }
         handleRecording(head)
+        handleExternal(head)
+    }
+
+    // ---- saída 16:9 para TV / segunda tela (ver ExternalOutput); o celular segue como está
+    @Volatile var extSurface: android.view.Surface? = null
+    @Volatile var extW = 0
+    @Volatile var extH = 0
+    @Volatile var extEnabled = true
+    @Volatile var onExtStatus: ((String) -> Unit)? = null
+    private var ext: ExternalOutput? = null
+    private var extFor: android.view.Surface? = null
+
+    private fun handleExternal(head: FloatArray) {
+        val s = extSurface
+        if (!extEnabled || s == null || !s.isValid) {
+            ext?.release(); ext = null; extFor = null; return
+        }
+        if (ext == null || extFor !== s || ext!!.width != extW || ext!!.height != extH || ext!!.error != null) {
+            val failed = ext?.error != null && extFor === s
+            ext?.release(); ext = null
+            if (failed) return   // não tenta de novo em loop na mesma superfície
+            val o = ExternalOutput(s, extW, extH)
+            extFor = s
+            if (o.start()) { ext = o; onExtStatus?.invoke("TV conectada: saída 16:9 (" + o.vw + "x" + o.vh + ").") }
+            else onExtStatus?.invoke("Não consegui usar a TV: " + (o.error ?: "erro"))
+        }
+        val o = ext ?: return
+        if (!o.due()) return
+        o.frame { vx, vy, vw, vh ->
+            GLES20.glViewport(vx, vy, vw, vh)
+            if (worldMode) GLES20.glClearColor(0.03f, 0.06f, 0.16f, 1f) else GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(vx, vy, vw, vh)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            Matrix.perspectiveM(proj, 0, 58.7f, vw.toFloat() / vh, 0.05f, 50f)
+            System.arraycopy(headInv, 0, view, 0, 16)
+            Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+            drawScene(head, drawHead = false)
+        }
+        GLES20.glViewport(0, 0, width, height)
     }
 
     // ---- gravação 16:9 (ver SceneRecorder)
