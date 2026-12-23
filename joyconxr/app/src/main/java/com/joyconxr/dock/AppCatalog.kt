@@ -37,6 +37,9 @@ class AppCatalog(
         AppMeta("avatars", "Seus avatares .vrm para o espelho do VR Chat.", "Social", true),
         AppMeta("saber", "Beat Saber com sabres no lugar dos controles.", "Jogos", true),
         AppMeta("pong", "Pong.", "Jogos", true),
+        AppMeta("fruits", "Ninja de frutas: corte com a espada, fuja das bombas.", "Jogos", true),
+        AppMeta("tennis", "Tênis de mesa contra o computador.", "Jogos", true),
+        AppMeta("shoot", "Tiro ao alvo com pistola.", "Jogos", true),
         AppMeta("paint", "Quadro de desenho.", "Ferramentas", true),
         AppMeta("clock", "Relógio.", "Ferramentas", true),
         AppMeta("recorder", "Grava a cena em vídeo 16:9 na galeria.", "Ferramentas", true)

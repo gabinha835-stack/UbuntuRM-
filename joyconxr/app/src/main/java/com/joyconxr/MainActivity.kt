@@ -56,6 +56,8 @@ import com.joyconxr.dock.apps.ColorsApp
 import com.joyconxr.dock.apps.ModelsApp
 import com.joyconxr.dock.apps.PaintApp
 import com.joyconxr.dock.apps.PongApp
+import com.joyconxr.dock.apps.ArcadeApp
+import com.joyconxr.render.ArcadeGames
 import com.joyconxr.dock.apps.CfgItem
 import com.joyconxr.dock.apps.SaberApp
 import com.joyconxr.dock.apps.OnlineApp
@@ -391,6 +393,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { bodyState.smoothLevel }, { cycleBodySmooth() }),
                 RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { micOn }, { toggleMic() }, { toggleRecording() }),
                 PongApp(),
+                ArcadeApp("fruits", "Ninja de Frutas", 0xFFF97316.toInt(), "F", ArcadeGames.FRUIT, "NINJA DE FRUTAS",
+                    listOf("O controle vira uma espada: corte as frutas com um golpe rápido.", "Bombas tiram vida; fruta que cai também. Você tem 3 vidas."),
+                    renderer.arcade, { lv -> playArcade(ArcadeGames.FRUIT, lv) }, { renderer.arcade.requestStop() }),
+                ArcadeApp("tennis", "Tênis de Mesa", 0xFF22C55E.toInt(), "T", ArcadeGames.TENNIS, "TÊNIS DE MESA",
+                    listOf("O controle é a raquete: bata de frente na bola que vem da mesa.", "A bola precisa quicar na metade do adversário. Vai até 7 pontos.", "Há uma ajuda de mira para compensar o rastreio."),
+                    renderer.arcade, { lv -> playArcade(ArcadeGames.TENNIS, lv) }, { renderer.arcade.requestStop() }),
+                ArcadeApp("shoot", "Tiro ao Alvo", 0xFFEF4444.toInt(), "A", ArcadeGames.SHOOT, "TIRO AO ALVO",
+                    listOf("Pistola em cada mão. Gatilho: ZR/R (direita) e ZL/L (esquerda),", "ou um empurrão rápido da mão para a frente (sem botões).", "12 tiros; aponte para baixo para recarregar. 60 segundos."),
+                    renderer.arcade, { lv -> playArcade(ArcadeGames.SHOOT, lv) }, { renderer.arcade.requestStop() }),
                 AllAppsApp(this, catalog, { dock }, { id -> dock?.openId(id) }, { openLauncherSettings() }),
                 StoreApp(catalog, { id -> dock?.appById(id)?.name ?: id }, { id -> dock?.appById(id)?.iconColor ?: 0xFF475569.toInt() },
                     { showAddSiteDialog() }),
@@ -1200,7 +1211,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     /** Toca com a música escolhida (decodifica e acha as batidas antes) ou com a batida sintetizada. */
+    private fun playArcade(mode: Int, level: Int) {
+        renderer.game.requestStop()
+        renderer.arcade.requestStart(mode, level)
+        dock?.visible = false
+    }
+
     private fun playSaber(bpm: Int) {
+        renderer.arcade.requestStop()
         val name = prefs.getString("saberSong", "") ?: ""
         val file = java.io.File(songDir(), name)
         if (name.isEmpty() || !file.exists()) { renderer.game.requestStart(bpm); dock?.visible = false; return }
@@ -1484,6 +1502,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun activityText(): String = when {
         renderer.game.active -> "Jogando Beat Saber"
+        renderer.arcade.active -> "Jogando um minijogo"
         renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE -> "Explorando o mundo VR"
         onlineSession.state == OnlineSession.State.ONLINE && onlineCfg.world -> "No mundo VR (${onlineSession.peers.size + 1} na sala)"
         onlineSession.state == OnlineSession.State.ONLINE -> "Em realidade mista"
@@ -1930,6 +1949,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         dock?.stop()
         cameraSource?.stop()
         renderer.game.release()
+        renderer.arcade.release()
         stopSource()
         if (openCvOk) { trackerL.release(); trackerR.release() }
         handTracker?.close()

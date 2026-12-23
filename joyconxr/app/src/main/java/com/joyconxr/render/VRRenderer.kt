@@ -40,9 +40,11 @@ class VRRenderer : GLSurfaceView.Renderer {
     val right = VirtualController3D(JoyConSide.RIGHT)
 
     val game = SaberGame()
+    val arcade = ArcadeGames()
     /** Modo jogo automático: dentro do Beat Saber some o ambiente (sala/câmera) e os braços; fica a grade da primeira versão. */
     @Volatile var autoGameMode = true
-    private val gameClean get() = autoGameMode && game.active
+    private val anyGame get() = game.active || arcade.active
+    private val gameClean get() = autoGameMode && anyGame
     var onPlusClick: (() -> Unit)? = null
         set(v) { field = v; dockR.onPlusClick = v }
     var onMinusHold: (() -> Unit)? = null
@@ -284,10 +286,11 @@ class VRRenderer : GLSurfaceView.Renderer {
         gl.init()
         dockR.init()
         game.initGl(gl)
+        arcade.initGl(gl)
         avatars = AvatarRenderer(gl)
         vrmCurrent?.invalidateGl()
         avatars?.vrm = vrmCurrent
-        dockR.onCloseGame = { game.requestStop() }
+        dockR.onCloseGame = { game.requestStop(); arcade.requestStop() }
         passTex = 0
         envTex = 0
         passDirty = true
@@ -328,7 +331,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         val nowNs = System.nanoTime()
         val frameDt = if (lastFrameNs == 0L) 0.016f else (nowNs - lastFrameNs) / 1e9f
         lastFrameNs = nowNs
-        dockR.gameMode = game.active
+        dockR.gameMode = anyGame
         if (handMode && poses != null) updateHandMenus(head, poses)
         val bs = bodyState
         val myLegs = if (bs != null && bs.active()) bs.legs.copyOf() else null
@@ -338,8 +341,11 @@ class VRRenderer : GLSurfaceView.Renderer {
             val rv0 = poses?.second?.let { it.positionValid || it.orientationValid } == true
             avatars?.updateSelf(head, modelL, lv0, modelR, rv0, cfg, rigX, rigZ, rigYaw)
         }
-        if (worldMode && poses != null && d?.visible != true && !game.active) locomote(poses.first, poses.second, head, frameDt)
+        if (worldMode && poses != null && d?.visible != true && !anyGame) locomote(poses.first, poses.second, head, frameDt)
         game.update(frameDt, d?.visible == true, modelL, modelR)
+        arcade.update(frameDt, d?.visible == true, modelL, modelR,
+            poses?.first?.buttons?.pressed(JoyConButtons.ZL or JoyConButtons.L) == true,
+            poses?.second?.buttons?.pressed(JoyConButtons.ZR or JoyConButtons.R) == true)
 
         if (d != null && poses != null) {
             dockR.update(d, poses.first, poses.second, head, modelL, modelR, left.muzzleZ, right.muzzleZ,
@@ -569,6 +575,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
 
         game.drawWorld(gl, vp)
+        arcade.drawWorld(gl, vp)
         if (online != null) avatars?.draw(vpW, worldMode, if (worldMode) rigX else 0f, if (worldMode) rigZ else 0f)
         if (worldMode && mirrorOn) {
             avatars?.drawReflected(vpRefl, rigX, 2f * MIRROR_Z - rigZ, MIRROR_Z, online != null)
@@ -621,6 +628,10 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         if (game.active) {
             game.drawSaber(gl, vp, model, if (ctrl === left) 0 else 1)
+            return
+        }
+        if (arcade.active) {
+            arcade.drawHeld(gl, vp, model, if (ctrl === left) 0 else 1)
             return
         }
         ctrl.draw(gl, vp, model)
