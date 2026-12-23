@@ -167,7 +167,8 @@ class SaberGame {
             }
         }
         stepSparks(dt)
-        if (health <= 0f) finish(true)
+        // modo música: a vida zerada não derruba a música; ela toca até o fim (a vida só trava em 0)
+        if (health <= 0f) { if (song == null) finish(true) else health = 0f }
         hudDirty = true
     }
 
