@@ -57,7 +57,14 @@ class AppCatalog(
         val coreIds = metas.filter { !it.removable }.map { it.id }
         val saved = prefs.getString("dockInstalled", null)
         installed.addAll(coreIds)
-        if (saved == null) installed.addAll(metas.map { it.id }) else installed.addAll(saved.split(",").filter { it.isNotBlank() })
+        if (saved == null) installed.addAll(metas.map { it.id }) else {
+            installed.addAll(saved.split(",").filter { it.isNotBlank() })
+            // apps novos (adicionados em versões posteriores) entram instalados uma única vez
+            val known = (prefs.getString("dockKnown", null) ?: "").split(",").filter { it.isNotBlank() }.toSet()
+            if (known.isNotEmpty()) metas.filter { it.id !in known }.forEach { installed.add(it.id) }
+            else listOf("fruits", "tennis", "shoot").forEach { installed.add(it) }
+        }
+        prefs.edit().putString("dockKnown", metas.joinToString(",") { it.id }).apply()
         val savedPins = prefs.getString("dockPinned", null)
         pinned.addAll(
             if (savedPins == null) listOf("allapps", "store", "settings", "models", "browser", "friends", "vrchat")
