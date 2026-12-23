@@ -570,12 +570,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             b.text = if (handTrackingEnabled) "MÃO: ON" else "MÃO: OFF"
             if (handTracker == null) toast("MediaPipe não foi inicializado; use o rastreio por cor.")
         }
-        cfg("Rastreio", "GESTOS: ${if (prefs.getBoolean("gesturesOn", true)) "ON" else "OFF"}") { b ->
-            gesturesOn = !gesturesOn && handTracker != null
-            prefs.edit().putBoolean("gesturesOn", gesturesOn).apply()
-            b.text = if (gesturesOn) "GESTOS: ON" else "GESTOS: OFF"
-            if (handTracker == null) toast("MediaPipe indisponível: sem gestos.")
-        }
         cfg("Rastreio", "MODO MÃOS: OFF") { b ->
             if (handTracker == null) { toast("MediaPipe indisponível: sem modo mãos."); return@cfg }
             toggleHandMode()
@@ -1372,7 +1366,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (bl.confidence >= br.confidence) blobR = null else blobL = null
         }
         val ht = handTracker
-        if (ht != null && (handTrackingEnabled || handMode || gesturesOn)) {
+        if (ht != null && (handTrackingEnabled || handMode)) {
             try {
                 val hands = ht.process(rgba)
                 val feed = handTrackingEnabled || handMode
@@ -1708,6 +1702,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
 
+        if (overlay.visibility != View.VISIBLE) return
         val sb = StringBuilder()
         sb.append(calib.step.title)
         if (calib.done) sb.append("  ✔ concluída")

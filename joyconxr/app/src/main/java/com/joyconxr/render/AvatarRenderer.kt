@@ -109,7 +109,7 @@ class AvatarRenderer(private val gl: GlDraw) {
         while (it.hasNext()) {
             val e = it.next()
             if (!session.peers.containsKey(e.key)) {
-                if (e.value.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(e.value.tex), 0)
+                if (e.value.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(e.value.tex), 0); gl.forgetTexture(e.value.tex) }
                 it.remove()
             }
         }
@@ -298,7 +298,7 @@ class AvatarRenderer(private val gl: GlDraw) {
     }
 
     fun release() {
-        for ((_, v) in views) if (v.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(v.tex), 0)
+        for ((_, v) in views) if (v.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(v.tex), 0); gl.forgetTexture(v.tex) }
         views.clear()
     }
 

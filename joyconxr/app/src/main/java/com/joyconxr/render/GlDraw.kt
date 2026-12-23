@@ -34,6 +34,7 @@ class GlDraw {
     private val scaled = FloatArray(16)
 
     fun init() {
+        texShape.clear()
         val vs = """
             attribute vec3 aPos;
             attribute vec3 aNormal;
@@ -225,9 +226,20 @@ class GlDraw {
         return t[0]
     }
 
+    private val texShape = HashMap<Int, Long>()
+
+    fun forgetTexture(tex: Int) { texShape.remove(tex) }
+
+    /** Primeira vez (ou tamanho mudou): texImage2D; depois só atualiza os pixels (sem realocar memória da GPU). */
     fun uploadTexture(tex: Int, bmp: Bitmap) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        val key = (bmp.width.toLong() shl 40) or (bmp.height.toLong() shl 8) or (bmp.config?.ordinal ?: 0).toLong()
+        if (texShape[tex] == key) {
+            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp)
+        } else {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+            texShape[tex] = key
+        }
     }
 
     /** Quadro [w]x[h] metros centrado na origem de [model], virado para +Z, com a textura (pré-multiplicada). */
