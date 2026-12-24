@@ -57,6 +57,7 @@ import com.joyconxr.dock.apps.ModelsApp
 import com.joyconxr.dock.apps.PaintApp
 import com.joyconxr.dock.apps.PongApp
 import com.joyconxr.dock.apps.ArcadeApp
+import com.joyconxr.dock.apps.CameraControls
 import com.joyconxr.render.ArcadeGames
 import com.joyconxr.dock.apps.CfgItem
 import com.joyconxr.dock.apps.SaberApp
@@ -404,7 +405,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { setBodyOn(!bodyOn) }, { newBodyCode() }, { copyBodyCode() },
                     { bodyArms }, { setBodyArms(!bodyArms) }, { bodyCalNeeded = true; toast("Calibrando: fique de frente para o celular 2, olhando para a frente.") },
                     { bodyState.smoothLevel }, { cycleBodySmooth() }),
-                RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { micOn }, { toggleMic() }, { toggleRecording() }),
+                RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { micOn }, { toggleMic() }, { toggleRecording() },
+                    CameraControls({ renderer.camOn }, { toggleCam() }, { renderer.camPortrait }, { camSetting { renderer.camPortrait = !renderer.camPortrait; "camPortrait" to renderer.camPortrait } },
+                        { renderer.camFixed }, { renderer.requestCamFix(!renderer.camFixed); if (!renderer.camOn) toast("Ligue a câmera primeiro.") },
+                        { renderer.camHand }, { camSetting { renderer.camHand = 1 - renderer.camHand; "camHandL" to (renderer.camHand == 0) } },
+                        { renderer.camLevel }, { camSetting { renderer.camLevel = !renderer.camLevel; "camLevel" to renderer.camLevel } })),
                 PongApp(),
                 ArcadeApp("fruits", "Ninja de Frutas", 0xFFF97316.toInt(), "F", ArcadeGames.FRUIT, "NINJA DE FRUTAS",
                     listOf("O controle vira uma espada: corte as frutas com um golpe rápido.", "Bombas tiram vida; fruta que cai também. Você tem 3 vidas."),
@@ -440,7 +445,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.onExtStatus = { m -> toast(m) }
         setupTvOutput()
         if (prefs.getBoolean("bodyOn", false)) { bodyOn = true; renderer.bodyState = bodyState }
-        renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission()) }
+        renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission(), renderer.recW, renderer.recH) }
+        renderer.camPortrait = prefs.getBoolean("camPortrait", false)
+        renderer.camLevel = prefs.getBoolean("camLevel", true)
+        renderer.camHand = if (prefs.getBoolean("camHandL", false)) 0 else 1
         micOn = prefs.getBoolean("recMic", true); renderer.recMuted = !micOn
         renderer.onRecEvent = { m -> recMsg = m; toast(m) }
         renderer.onPlusClick = {
@@ -829,6 +837,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var wiiPrevZ = Float.NaN
     private var wiiPrevMs = 0L
     private var wiiPushCd = 0L
+    private var wiiPtrMs = 0L
+    private val wiiEuroY = com.joyconxr.ui.OneEuro(0.5f, 0.08f)
+    private val wiiEuroP = com.joyconxr.ui.OneEuro(0.5f, 0.08f)
 
     /** Ponteiro do menu DayWII: braço (Dayly Body) ou Joy-Con. Clique: gatilho, empurrão da mão ou segurar o cursor. Roda na thread GL. */
     private fun wiiFromPoses(pp: Pair<HandPose, HandPose>) {
@@ -840,13 +851,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val f = hand.orientation.rotate(Vec3(0f, 1f, 0f))        // frente do braço/controle (referencial IMU: +Y)
             val yaw = Math.toDegrees(atan2(f.x.toDouble(), f.y.toDouble())).toFloat()
             val pitch = Math.toDegrees(Math.asin(f.z.toDouble().coerceIn(-1.0, 1.0))).toFloat()
-            if (wiiYaw0.isNaN() || wii.recenterReq) { wiiYaw0 = yaw; wiiPitch0 = pitch; wii.recenterReq = false }
+            if (wiiYaw0.isNaN() || wii.recenterReq) { wiiYaw0 = yaw; wiiPitch0 = pitch; wii.recenterReq = false; wiiEuroY.reset(); wiiEuroP.reset() }
             var dy = yaw - wiiYaw0
             while (dy > 180f) dy -= 360f; while (dy < -180f) dy += 360f
-            val tx = (0.5f + dy / 70f).coerceIn(0f, 1f)
-            val ty = (0.5f - (pitch - wiiPitch0) / 40f).coerceIn(0f, 1f)
-            wii.curX += (tx - wii.curX) * 0.3f
-            wii.curY += (ty - wii.curY) * 0.3f
+            val dtp = ((now - wiiPtrMs).coerceIn(5L, 100L)) / 1000f
+            wiiPtrMs = now
+            val fy = wiiEuroY.filter(dy, dtp)
+            val fp = wiiEuroP.filter(pitch - wiiPitch0, dtp)
+            wii.curX = (0.5f + fy / 70f).coerceIn(0f, 1f)
+            wii.curY = (0.5f - fp / 40f).coerceIn(0f, 1f)
             // empurrão da mão para a frente = clique (para quem usa só o corpo, sem botões)
             if (hand.positionValid) {
                 val z = hand.position.z
@@ -1400,6 +1413,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         out += "Gravador: " + (if (renderer.recOn) "gravando" else "parado") + " · microfone " + (if (micOn) "on" else "off")
         out += "Fundo: ${bgNames.getOrNull(renderer.bgMode) ?: renderer.bgMode} · modo jogo ${if (renderer.autoGameMode) "on" else "off"}"
         return out
+    }
+
+    /** Muda uma opção da câmera; não deixa mexer no formato/mão com a gravação em andamento. */
+    private fun camSetting(change: () -> Pair<String, Boolean>) {
+        if (renderer.recOn) { toast("Pare a gravação para mudar isso."); return }
+        val (key, v) = change()
+        prefs.edit().putBoolean(key, v).apply()
+    }
+
+    private fun toggleCam() {
+        if (renderer.recOn) { toast("Pare a gravação para desligar a câmera."); return }
+        val on = !renderer.camOn
+        renderer.camOn = on
+        if (!on) renderer.requestCamFix(false)
+        toast(if (on) "Câmera ligada: a tela dela está sobre a mão esquerda." else "Câmera desligada.")
     }
 
     private fun toggleRecording() {

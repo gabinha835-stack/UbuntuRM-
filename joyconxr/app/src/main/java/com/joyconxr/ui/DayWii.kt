@@ -32,8 +32,9 @@ class DayWii {
     @Volatile var bodyOk = false
     /** Há braço (Dayly Body) ou Joy-Con com orientação apontando. */
     @Volatile var pointerOk = false
-    private var hoverTime = 0f
-    private var hoverLast = -1
+    private val histT = LongArray(16)
+    private val histI = IntArray(16) { -1 }
+    private var histN = 0
     /** Chamado na thread GL: id do portal ("saber", "tennis", "shoot", "fruits", "body"). */
     @Volatile var onLaunch: ((String) -> Unit)? = null
 
@@ -106,15 +107,12 @@ class DayWii {
         for (i in tiles.indices) {
             tilePos(i, w, h, pos)
             val dx = cx - pos[0]; val dy = cy - pos[1]
-            if (dx * dx + dy * dy < baseR * baseR * 1.3f) hi = i
+            val lim = if (i == hoverIdx) 2.0f else 1.3f      // histerese: quem já está em foco é mais difícil de perder
+            if (dx * dx + dy * dy < baseR * baseR * lim) hi = i
         }
         hoverIdx = hi
-        // segurar o cursor sobre um portal por 1,4 s também escolhe (funciona sem botão)
-        if (hi >= 0 && hi == hoverLast) { if (hoverTime >= 0f) hoverTime += dt else hoverTime += dt }
-        else hoverTime = 0f
-        hoverLast = hi
-        var dwellFire = false
-        if (hoverTime >= DWELL_S) { dwellFire = true; hoverTime = -1.2f }
+        // histórico do portal sob o cursor: o clique usa o de ~150 ms antes, porque apertar o gatilho balança a mão
+        histT[histN % histT.size] = now; histI[histN % histT.size] = hi; histN++
         for (i in tiles.indices) {
             hover[i] += ((if (i == hi) 1f else 0f) - hover[i]) * (1f - Math.exp(-dt * 12.0).toFloat())
             tilePos(i, w, h, pos)
@@ -146,7 +144,7 @@ class DayWii {
         c.drawText("%02d:%02d".format(cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE)), w * 0.92f, h * 0.924f, p)
         p.textAlign = Paint.Align.CENTER; p.textSize = h * 0.028f
         p.color = if (pointerOk) 0x99C7D2FE.toInt() else 0xFFFBBF24.toInt()
-        c.drawText(if (pointerOk) "aponte com o braço ou o Joy-Con · gatilho, empurrão ou segurar o cursor escolhe"
+        c.drawText(if (pointerOk) "aponte com o braço ou o Joy-Con · ZR escolhe (ou um empurrão da mão)"
             else "sem braço nem Joy-Con detectado: ligue o Dayly Body ou conecte o Joy-Con", w * 0.5f, h * 0.835f, p)
 
         // cursor com rastro
@@ -165,10 +163,15 @@ class DayWii {
         p.style = Paint.Style.FILL; c.drawCircle(cx, cy, h * 0.006f, p)
 
         // clique
-        if (dwellFire && hoverIdx >= 0) { clickReq = false; onLaunch?.invoke(tiles[hoverIdx].id) }
         if (clickReq) {
             clickReq = false
-            if (hoverIdx >= 0) { onLaunch?.invoke(tiles[hoverIdx].id); hoverTime = -1.2f }
+            var target = hoverIdx
+            var best = -1L
+            for (k in 0 until minOf(histN, histT.size)) {
+                val t0 = histT[k]
+                if (t0 <= now - 150 && t0 > best && histI[k] >= 0) { best = t0; target = histI[k] }
+            }
+            if (target >= 0) onLaunch?.invoke(tiles[target].id)
             else {
                 for (i in levels.indices) { chipRect(i, w, h, rect); if (rect.contains(cx, cy)) level = i }
                 recenterRect(w, h, rect); if (rect.contains(cx, cy)) recenterReq = true
@@ -193,11 +196,6 @@ class DayWii {
             rect.set(x - r * 1.12f, y - r * 1.12f, x + r * 1.12f, y + r * 1.12f)
             c.drawArc(rect, tt * 120f + idx * 40f, 70f, false, p)
             c.drawArc(rect, tt * 120f + idx * 40f + 180f, 70f, false, p)
-        }
-        if (idx == hoverLast && hoverTime > 0f) {
-            p.style = Paint.Style.STROKE; p.strokeWidth = 7f; p.color = 0xFFFDE68A.toInt()
-            rect.set(x - r * 1.22f, y - r * 1.22f, x + r * 1.22f, y + r * 1.22f)
-            c.drawArc(rect, -90f, 360f * (hoverTime / DWELL_S).coerceIn(0f, 1f), false, p)
         }
         p.style = Paint.Style.FILL
         glyph(c, t.id, x, y, r)
@@ -248,5 +246,19 @@ class DayWii {
         (Color.red(c) + (255 - Color.red(c)) * 0.35f).toInt(), (Color.green(c) + (255 - Color.green(c)) * 0.35f).toInt(), (Color.blue(c) + (255 - Color.blue(c)) * 0.35f).toInt())
     private fun darken(c: Int): Int = Color.rgb((Color.red(c) * 0.45f).toInt(), (Color.green(c) * 0.45f).toInt(), (Color.blue(c) * 0.45f).toInt())
 
-    private companion object { const val DWELL_S = 1.4f }
+}
+
+/** Filtro One Euro: parado, corta a tremedeira; em movimento rápido, abre para não atrasar. */
+class OneEuro(private val minCutoff: Float, private val beta: Float, private val dCutoff: Float = 1f) {
+    private var x = 0f
+    private var dx = 0f
+    private var init = false
+    fun reset() { init = false }
+    private fun alpha(c: Float, dt: Float): Float { val tau = 1f / (2f * PI.toFloat() * c); return 1f / (1f + tau / dt) }
+    fun filter(v: Float, dt: Float): Float {
+        if (!init) { x = v; dx = 0f; init = true; return v }
+        dx += ((v - x) / dt - dx) * alpha(dCutoff, dt)
+        x += (v - x) * alpha(minCutoff + beta * abs(dx), dt)
+        return x
+    }
 }

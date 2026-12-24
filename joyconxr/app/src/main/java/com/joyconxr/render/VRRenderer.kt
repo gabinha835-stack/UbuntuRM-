@@ -293,6 +293,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         dockR.onCloseGame = { game.requestStop(); arcade.requestStop() }
         passTex = 0
         wiiTex = 0
+        camFbo = 0; camTex = 0; camDepth = 0; camW = 0; camH = 0
         envTex = 0
         passDirty = true
     }
@@ -375,6 +376,11 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         passActive = showPass && passTex != 0
 
+        updateCamera()
+        if (camOn) {
+            val tNs = System.nanoTime()
+            if (tNs - camLastNs > 60_000_000L) { camLastNs = tNs; renderCamPreview(head) }
+        }
         if (mainSkip) {
             // DayWII: celular escuro, nada a desenhar na tela dele
         } else if (stereo) {
@@ -465,6 +471,146 @@ class VRRenderer : GLSurfaceView.Renderer {
         GLES20.glViewport(0, 0, width, height)
     }
 
+    // ---- câmera do mundo: uma câmera na mão (ou num tripé) com tela de pré-visualização; a gravação pode sair dela
+    @Volatile var camOn = false
+    @Volatile var camPortrait = false          // em pé (9:16); falso = deitado (16:9)
+    @Volatile var camFixed = false             // tripé: fica parada no mundo
+    @Volatile var camHand = 1                  // 0 esquerda, 1 direita
+    @Volatile var camLevel = true              // horizonte nivelado
+    @Volatile private var camFixReq = 0        // 1 = prender, 2 = soltar (tratado na thread GL)
+    @Volatile var recFromCam = false
+        private set
+    @Volatile var recW = 1280
+    @Volatile var recH = 720
+    fun requestCamFix(fix: Boolean) { camFixReq = if (fix) 1 else 2 }
+    private val camModel = FloatArray(16)
+    private val camView = FloatArray(16)
+    private val camWorld = FloatArray(16)
+    private val camTmp = FloatArray(16)
+    private val camTmp2 = FloatArray(16)
+    private var camFbo = 0
+    private var camTex = 0
+    private var camDepth = 0
+    private var camW = 0
+    private var camH = 0
+    private var camLastNs = 0L
+    @Volatile private var camRender = false
+
+    private fun worldMatrixInto(out: FloatArray) {
+        Matrix.setIdentityM(out, 0)
+        if (worldMode) {
+            Matrix.rotateM(out, 0, -rigYaw, 0f, 1f, 0f)
+            Matrix.translateM(out, 0, -rigX, 0f, -rigZ)
+        }
+    }
+
+    private fun camFromHand(h: FloatArray) {
+        if (camLevel) {
+            val fx = -h[8]; val fy = -h[9]; val fz = -h[10]
+            if (Math.abs(fy) < 0.97f) {
+                Matrix.setLookAtM(camTmp, 0, h[12], h[13], h[14], h[12] + fx, h[13] + fy, h[14] + fz, 0f, 1f, 0f)
+                Matrix.invertM(camModel, 0, camTmp, 0)
+                return
+            }
+        }
+        System.arraycopy(h, 0, camModel, 0, 16)
+    }
+
+    private fun updateCamera() {
+        if (!camOn && !recFromCam) return
+        val hand = if (camHand == 0) modelL else modelR
+        worldMatrixInto(camTmp2)
+        val req = camFixReq
+        if (req == 1) {
+            camFromHand(hand)
+            val inv = FloatArray(16)
+            Matrix.invertM(inv, 0, camTmp2, 0)
+            Matrix.multiplyMM(camWorld, 0, inv, 0, camModel, 0)
+            camFixed = true
+        } else if (req == 2) camFixed = false
+        camFixReq = 0
+        if (camFixed) Matrix.multiplyMM(camModel, 0, camTmp2, 0, camWorld, 0) else camFromHand(hand)
+        Matrix.invertM(camView, 0, camModel, 0)
+    }
+
+    private fun setCamProjection(w: Int, h: Int) {
+        Matrix.perspectiveM(proj, 0, if (h > w) 68f else 52f, w.toFloat() / h, 0.05f, 50f)
+        System.arraycopy(camView, 0, view, 0, 16)
+        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+    }
+
+    private fun ensureCamFbo(w: Int, h: Int): Boolean {
+        if (camFbo != 0 && camW == w && camH == h) return true
+        if (camFbo != 0) {
+            GLES20.glDeleteFramebuffers(1, intArrayOf(camFbo), 0)
+            GLES20.glDeleteRenderbuffers(1, intArrayOf(camDepth), 0)
+            GLES20.glDeleteTextures(1, intArrayOf(camTex), 0)
+            camFbo = 0
+        }
+        camTex = gl.createTexture()
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, camTex)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        val rb = IntArray(1); GLES20.glGenRenderbuffers(1, rb, 0); camDepth = rb[0]
+        GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, camDepth)
+        GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER, GLES20.GL_DEPTH_COMPONENT16, w, h)
+        val fb = IntArray(1); GLES20.glGenFramebuffers(1, fb, 0); camFbo = fb[0]
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, camFbo)
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, camTex, 0)
+        GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER, GLES20.GL_DEPTH_ATTACHMENT, GLES20.GL_RENDERBUFFER, camDepth)
+        val ok = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        if (!ok) { camFbo = 0; camTex = 0; return false }
+        camW = w; camH = h
+        return true
+    }
+
+    private fun renderCamPreview(head: FloatArray) {
+        val pw = if (camPortrait) 180 else 320
+        val ph = if (camPortrait) 320 else 180
+        if (!ensureCamFbo(pw, ph)) return
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, camFbo)
+        GLES20.glViewport(0, 0, pw, ph)
+        if (worldMode) GLES20.glClearColor(0.03f, 0.06f, 0.16f, 1f) else GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        setCamProjection(pw, ph)
+        camRender = true; drawScene(head, drawHead = false); camRender = false
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glViewport(0, 0, width, height)
+    }
+
+    /** Tela de pré-visualização: presa à mão esquerda, inclinada para o seu rosto. */
+    private fun drawCamScreen() {
+        if (camTex == 0 || camFbo == 0) return
+        val w = if (camPortrait) 0.17f else 0.30f
+        val h = if (camPortrait) 0.30f else 0.17f
+        Matrix.translateM(camTmp, 0, modelL, 0, 0f, 0.15f, -0.05f)
+        Matrix.rotateM(camTmp, 0, -40f, 1f, 0f, 0f)
+        gl.box(vp, camTmp, w + 0.014f, h + 0.014f, 0.006f, 0.04f, 0.04f, 0.06f, 1f)
+        Matrix.translateM(camTmp2, 0, camTmp, 0, 0f, 0f, 0.0045f)
+        gl.texturedQuad(vp, camTmp2, w, -h, camTex, 1f)    // textura de FBO vem de cabeça para baixo
+        if (recFromCam) {
+            Matrix.translateM(camTmp2, 0, camTmp, 0, -w / 2f + 0.012f, h / 2f - 0.012f, 0.006f)
+            gl.box(vp, camTmp2, 0.012f, 0.012f, 0.004f, 1f, 0.1f, 0.1f, 1f)
+        }
+    }
+
+    /** Corpo da câmera: na mão, ou num tripé quando presa. */
+    private fun drawCameraBody() {
+        gl.box(vp, camModel, 0.10f, 0.06f, 0.07f, 0.12f, 0.12f, 0.14f, 1f)
+        Matrix.translateM(camTmp, 0, camModel, 0, 0f, 0f, -0.05f)
+        gl.box(vp, camTmp, 0.04f, 0.04f, 0.035f, 0.02f, 0.02f, 0.03f, 1f)
+        Matrix.translateM(camTmp, 0, camModel, 0, 0.035f, 0.036f, 0f)
+        gl.box(vp, camTmp, 0.012f, 0.012f, 0.012f, if (recFromCam) 1f else 0.2f, 0.1f, 0.1f, 1f)
+        if (camFixed) {
+            val y = camModel[13]; val hgt = y - FLOOR_Y
+            if (hgt > 0.05f) {
+                Matrix.setIdentityM(camTmp, 0)
+                Matrix.translateM(camTmp, 0, camModel[12], FLOOR_Y + hgt / 2f, camModel[14])
+                gl.box(vp, camTmp, 0.014f, hgt, 0.014f, 0.3f, 0.3f, 0.34f, 1f)
+            }
+        }
+    }
+
     // ---- gravação 16:9 (ver SceneRecorder)
     @Volatile var recReq = 0                       // 1 = iniciar, 2 = parar
     @Volatile var recorderFactory: (() -> SceneRecorder)? = null
@@ -479,8 +625,12 @@ class VRRenderer : GLSurfaceView.Renderer {
         val req = recReq
         if (req == 1 && recorder == null) {
             recReq = 0
+            recFromCam = camOn
+            recW = if (recFromCam && camPortrait) 720 else 1280
+            recH = if (recFromCam && camPortrait) 1280 else 720
             val r = recorderFactory?.invoke()
-            if (r != null && r.start()) { recorder = r; recOn = true; recHasAudio = r.hasAudio; onRecEvent?.invoke(if (r.hasAudio) "Gravando em 16:9 com microfone." else "Gravando em 16:9 (sem áudio).") }
+            val fmt = if (recFromCam) (if (camPortrait) "pela câmera, em pé 9:16" else "pela câmera, deitado 16:9") else "em 16:9"
+            if (r != null && r.start()) { recorder = r; recOn = true; recHasAudio = r.hasAudio; onRecEvent?.invoke("Gravando $fmt" + (if (r.hasAudio) " com microfone." else " (sem áudio).")) }
             else { recOn = false; onRecEvent?.invoke("Não consegui iniciar a gravação: " + (r?.error ?: "sem gravador")) }
         }
         val r = recorder ?: run { if (req == 2) recReq = 0; return }
@@ -490,10 +640,15 @@ class VRRenderer : GLSurfaceView.Renderer {
                 GLES20.glViewport(0, 0, r.width, r.height)
                 if (worldMode) GLES20.glClearColor(0.03f, 0.06f, 0.16f, 1f) else GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-                Matrix.perspectiveM(proj, 0, 58.7f, r.width.toFloat() / r.height, 0.05f, 50f)
-                System.arraycopy(headInv, 0, view, 0, 16)
-                Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
-                drawScene(head, drawHead = false)
+                if (recFromCam) {
+                    setCamProjection(r.width, r.height)
+                    camRender = true; drawScene(head, drawHead = false); camRender = false
+                } else {
+                    Matrix.perspectiveM(proj, 0, 58.7f, r.width.toFloat() / r.height, 0.05f, 50f)
+                    System.arraycopy(headInv, 0, view, 0, 16)
+                    Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+                    drawScene(head, drawHead = false)
+                }
             }
             GLES20.glViewport(0, 0, width, height)
         }
@@ -502,7 +657,7 @@ class VRRenderer : GLSurfaceView.Renderer {
             recReq = 0
             val err = r.error
             val ok = r.stop()
-            recorder = null; recOn = false
+            recorder = null; recOn = false; recFromCam = false
             onRecEvent?.invoke(if (ok) "Vídeo salvo em Filmes/Dayly." else "Gravação falhou" + (err?.let { ": $it" } ?: ": nenhum quadro."))
         }
     }
@@ -605,10 +760,13 @@ class VRRenderer : GLSurfaceView.Renderer {
             avatars?.drawReflected(vpRefl, rigX, 2f * MIRROR_Z - rigZ, MIRROR_Z, online != null)
             drawMirrorGlass(vpW)
         }
-        drawHand(left)
-        drawHand(right)
-        if (handMode) drawHandMenus(head)
-        dock?.let { dockR.draw(vp, it) }
+        if (!camRender) {
+            drawHand(left)
+            drawHand(right)
+            if (handMode) drawHandMenus(head)
+            dock?.let { dockR.draw(vp, it) }
+            if (camOn) { drawCameraBody(); drawCamScreen() }
+        }
     }
 
     private fun axisLine(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
