@@ -493,6 +493,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 )
             ) else merged
             lastPoses = withTouch
+            if (wiiOn) wiiFromPoses(withTouch)
             withTouch
         }
 
@@ -784,7 +785,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.also { it.screenBrightness = 0.01f }
         startHeadSensors()
-        toast("DayWII ligado: segure a tela do celular para sair.")
+        toast("DayWII ligado: aponte com o braço ou o Joy-Con. Segure a tela do celular para sair.")
     }
 
     private fun exitDayWii() {
@@ -824,20 +825,42 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         else exitDayWii()
     }
 
-    /** Apontar com o celular: o eixo da frente do aparelho vira o cursor (deitado = ponta de cima; em pé = câmera de trás). */
-    private fun wiiPointer(r: FloatArray) {
-        val flat = Math.abs(r[10]) > 0.7f
-        val wx: Float; val wy: Float; val wz: Float
-        if (flat) { wx = r[1]; wy = r[5]; wz = r[9] } else { wx = -r[2]; wy = -r[6]; wz = -r[10] }
-        val yaw = Math.toDegrees(atan2(wx.toDouble(), wy.toDouble())).toFloat()
-        val pitch = Math.toDegrees(Math.asin(wz.toDouble().coerceIn(-1.0, 1.0))).toFloat()
-        if (wiiYaw0.isNaN() || wii.recenterReq) { wiiYaw0 = yaw; wiiPitch0 = pitch; wii.recenterReq = false }
-        var dy = yaw - wiiYaw0
-        while (dy > 180f) dy -= 360f; while (dy < -180f) dy += 360f
-        val tx = (0.5f + dy / 60f).coerceIn(0f, 1f)
-        val ty = (0.5f - (pitch - wiiPitch0) / 34f).coerceIn(0f, 1f)
-        wii.curX += (tx - wii.curX) * 0.35f
-        wii.curY += (ty - wii.curY) * 0.35f
+    private var wiiPrevTrig = false
+    private var wiiPrevZ = Float.NaN
+    private var wiiPrevMs = 0L
+    private var wiiPushCd = 0L
+
+    /** Ponteiro do menu DayWII: braço (Dayly Body) ou Joy-Con. Clique: gatilho, empurrão da mão ou segurar o cursor. Roda na thread GL. */
+    private fun wiiFromPoses(pp: Pair<HandPose, HandPose>) {
+        if (wii.screen != 0) { wiiPrevTrig = false; return }
+        val hand = if (pp.second.orientationValid) pp.second else if (pp.first.orientationValid) pp.first else null
+        wii.pointerOk = hand != null
+        val now = SystemClock.uptimeMillis()
+        if (hand != null) {
+            val f = hand.orientation.rotate(Vec3(0f, 1f, 0f))        // frente do braço/controle (referencial IMU: +Y)
+            val yaw = Math.toDegrees(atan2(f.x.toDouble(), f.y.toDouble())).toFloat()
+            val pitch = Math.toDegrees(Math.asin(f.z.toDouble().coerceIn(-1.0, 1.0))).toFloat()
+            if (wiiYaw0.isNaN() || wii.recenterReq) { wiiYaw0 = yaw; wiiPitch0 = pitch; wii.recenterReq = false }
+            var dy = yaw - wiiYaw0
+            while (dy > 180f) dy -= 360f; while (dy < -180f) dy += 360f
+            val tx = (0.5f + dy / 70f).coerceIn(0f, 1f)
+            val ty = (0.5f - (pitch - wiiPitch0) / 40f).coerceIn(0f, 1f)
+            wii.curX += (tx - wii.curX) * 0.3f
+            wii.curY += (ty - wii.curY) * 0.3f
+            // empurrão da mão para a frente = clique (para quem usa só o corpo, sem botões)
+            if (hand.positionValid) {
+                val z = hand.position.z
+                if (!wiiPrevZ.isNaN() && now > wiiPrevMs) {
+                    val v = -(z - wiiPrevZ) / ((now - wiiPrevMs) / 1000f)
+                    if (v > 1.6f && now > wiiPushCd) { wii.clickReq = true; wiiPushCd = now + 1000L }
+                }
+                wiiPrevZ = z; wiiPrevMs = now
+            } else wiiPrevZ = Float.NaN
+        }
+        val trig = pp.second.buttons.pressed(JoyConButtons.ZR or JoyConButtons.R or JoyConButtons.A) ||
+            pp.first.buttons.pressed(JoyConButtons.ZL or JoyConButtons.L)
+        if (trig && !wiiPrevTrig) wii.clickReq = true
+        wiiPrevTrig = trig
     }
 
     private fun toast(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
@@ -1925,7 +1948,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     /** [matrix]: dispositivo -> mundo ENU (4x4 linha-principal). Vem do sensor de rotação ou do giroscópio digital. */
     private fun applyHeadMatrix(matrix: FloatArray) {
         if (matrix !== rIn) System.arraycopy(matrix, 0, rIn, 0, 16)
-        if (wiiOn) { wiiPointer(rIn); headEvents++; return }   // DayWII: giroscópio vira ponteiro; a visão fica parada
+        if (wiiOn) { headEvents++; return }   // DayWII: a visão fica parada (o ponteiro vem do braço/Joy-Con)
         val (ax, ay) = when (display?.rotation) {
             Surface.ROTATION_270 -> Pair(SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X)
             Surface.ROTATION_0 -> Pair(SensorManager.AXIS_X, SensorManager.AXIS_Y)

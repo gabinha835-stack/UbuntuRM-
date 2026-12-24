@@ -30,6 +30,10 @@ class DayWii {
     @Volatile var recenterReq = false
     @Volatile var level = 1
     @Volatile var bodyOk = false
+    /** Há braço (Dayly Body) ou Joy-Con com orientação apontando. */
+    @Volatile var pointerOk = false
+    private var hoverTime = 0f
+    private var hoverLast = -1
     /** Chamado na thread GL: id do portal ("saber", "tennis", "shoot", "fruits", "body"). */
     @Volatile var onLaunch: ((String) -> Unit)? = null
 
@@ -105,6 +109,12 @@ class DayWii {
             if (dx * dx + dy * dy < baseR * baseR * 1.3f) hi = i
         }
         hoverIdx = hi
+        // segurar o cursor sobre um portal por 1,4 s também escolhe (funciona sem botão)
+        if (hi >= 0 && hi == hoverLast) { if (hoverTime >= 0f) hoverTime += dt else hoverTime += dt }
+        else hoverTime = 0f
+        hoverLast = hi
+        var dwellFire = false
+        if (hoverTime >= DWELL_S) { dwellFire = true; hoverTime = -1.2f }
         for (i in tiles.indices) {
             hover[i] += ((if (i == hi) 1f else 0f) - hover[i]) * (1f - Math.exp(-dt * 12.0).toFloat())
             tilePos(i, w, h, pos)
@@ -134,8 +144,10 @@ class DayWii {
         val cal = java.util.Calendar.getInstance()
         p.textAlign = Paint.Align.RIGHT; p.textSize = h * 0.04f
         c.drawText("%02d:%02d".format(cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE)), w * 0.92f, h * 0.924f, p)
-        p.textAlign = Paint.Align.CENTER; p.textSize = h * 0.028f; p.color = 0x99C7D2FE.toInt()
-        c.drawText("aponte o celular, toque na tela dele para escolher · segure para voltar", w * 0.5f, h * 0.835f, p)
+        p.textAlign = Paint.Align.CENTER; p.textSize = h * 0.028f
+        p.color = if (pointerOk) 0x99C7D2FE.toInt() else 0xFFFBBF24.toInt()
+        c.drawText(if (pointerOk) "aponte com o braço ou o Joy-Con · gatilho, empurrão ou segurar o cursor escolhe"
+            else "sem braço nem Joy-Con detectado: ligue o Dayly Body ou conecte o Joy-Con", w * 0.5f, h * 0.835f, p)
 
         // cursor com rastro
         trailT += dt
@@ -153,9 +165,10 @@ class DayWii {
         p.style = Paint.Style.FILL; c.drawCircle(cx, cy, h * 0.006f, p)
 
         // clique
+        if (dwellFire && hoverIdx >= 0) { clickReq = false; onLaunch?.invoke(tiles[hoverIdx].id) }
         if (clickReq) {
             clickReq = false
-            if (hoverIdx >= 0) onLaunch?.invoke(tiles[hoverIdx].id)
+            if (hoverIdx >= 0) { onLaunch?.invoke(tiles[hoverIdx].id); hoverTime = -1.2f }
             else {
                 for (i in levels.indices) { chipRect(i, w, h, rect); if (rect.contains(cx, cy)) level = i }
                 recenterRect(w, h, rect); if (rect.contains(cx, cy)) recenterReq = true
@@ -180,6 +193,11 @@ class DayWii {
             rect.set(x - r * 1.12f, y - r * 1.12f, x + r * 1.12f, y + r * 1.12f)
             c.drawArc(rect, tt * 120f + idx * 40f, 70f, false, p)
             c.drawArc(rect, tt * 120f + idx * 40f + 180f, 70f, false, p)
+        }
+        if (idx == hoverLast && hoverTime > 0f) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = 7f; p.color = 0xFFFDE68A.toInt()
+            rect.set(x - r * 1.22f, y - r * 1.22f, x + r * 1.22f, y + r * 1.22f)
+            c.drawArc(rect, -90f, 360f * (hoverTime / DWELL_S).coerceIn(0f, 1f), false, p)
         }
         p.style = Paint.Style.FILL
         glyph(c, t.id, x, y, r)
@@ -229,4 +247,6 @@ class DayWii {
     private fun lighten(c: Int): Int = Color.rgb(
         (Color.red(c) + (255 - Color.red(c)) * 0.35f).toInt(), (Color.green(c) + (255 - Color.green(c)) * 0.35f).toInt(), (Color.blue(c) + (255 - Color.blue(c)) * 0.35f).toInt())
     private fun darken(c: Int): Int = Color.rgb((Color.red(c) * 0.45f).toInt(), (Color.green(c) * 0.45f).toInt(), (Color.blue(c) * 0.45f).toInt())
+
+    private companion object { const val DWELL_S = 1.4f }
 }
