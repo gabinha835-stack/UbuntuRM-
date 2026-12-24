@@ -142,6 +142,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val renderer = VRRenderer()
     private lateinit var rootLayout: FrameLayout
     private var fsBtn: android.widget.Button? = null
+    private var dwBtn: android.widget.Button? = null
+    private var wiiCover: View? = null
+    private val wii = com.joyconxr.ui.DayWii()
+    private var wiiYaw0 = Float.NaN
+    private var wiiPitch0 = 0f
+    @Volatile private var wiiOn = false
     private var introView: android.widget.VideoView? = null
     private var dock: Dock? = null
     private var touchDownAt = 0L
@@ -551,8 +557,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setBackgroundColor(0x99111827.toInt()); visibility = View.GONE
             setOnClickListener { setFullscreen(true) }
         }
-        root.addView(fsBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        dwBtn = android.widget.Button(this).apply {
+            text = "DAYWII (TV)"; textSize = 12f; setTextColor(Color.WHITE); isAllCaps = false
+            setBackgroundColor(0x99111827.toInt()); visibility = View.GONE
+            setOnClickListener { enterDayWii() }
+        }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(fsBtn); addView(dwBtn)
+        }
+        root.addView(topRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.CENTER_HORIZONTAL).also { it.topMargin = dp(6) })
+        // DayWII: cobertura preta (celular "apagado"); toque = clique, segurar = voltar
+        val gd = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapUp(e: MotionEvent): Boolean { wiiTap(); return true }
+            override fun onLongPress(e: MotionEvent) { wiiBack() }
+        })
+        wiiCover = View(this).apply {
+            setBackgroundColor(Color.BLACK); visibility = View.GONE
+            setOnTouchListener { _, ev -> gd.onTouchEvent(ev); true }
+        }
+        root.addView(wiiCover, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         overlay = FrameLayout(this)
         hud = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -701,6 +727,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fullscreen = on
         renderer.stereo = false
         fsBtn?.visibility = View.GONE
+        dwBtn?.visibility = View.GONE
         overlay.visibility = if (on) View.GONE else View.VISIBLE
         touchPad?.let { it.visibility = if (on) View.VISIBLE else View.GONE; if (!on) it.releaseAll() }
         renderer.dpadMove = on
@@ -729,7 +756,88 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.stereo = on
         overlay.visibility = if (on) View.GONE else View.VISIBLE
         fsBtn?.visibility = if (on) View.VISIBLE else View.GONE
+        dwBtn?.visibility = if (on) View.VISIBLE else View.GONE
         if (on && !quiet) toast("Modo VR Box. Toque = clique no dock. Botão ⛶ no topo = tela cheia com controles.")
+    }
+
+    // ------------------------------------------------------------------ DayWII (celular apagado, imagem na TV, corpo como controle)
+
+    private fun enterDayWii() {
+        if (wiiOn) return
+        if (renderer.extSurface == null || tvPresentation == null) {
+            toast("Conecte a TV primeiro (HDMI/USB-C ou espelhamento que apareça como segunda tela). O botão SAÍDA TV 16:9 precisa estar ON.")
+            return
+        }
+        wiiOn = true
+        renderer.game.requestStop(); renderer.arcade.requestStop()
+        dock?.visible = false
+        if (!bodyOn) setBodyOn(true)
+        bodyArms = true; bodyCalNeeded = true
+        renderer.extEnabled = true
+        val id = FloatArray(16); Matrix.setIdentityM(id, 0); renderer.headRotation = id
+        wiiYaw0 = Float.NaN
+        wii.level = 1; wii.screen = 0; wii.curX = 0.5f; wii.curY = 0.5f
+        wii.onLaunch = { id2 -> runOnUiThread { wiiLaunch(id2) } }
+        renderer.wii = wii; wii.active = true
+        renderer.mainSkip = true
+        wiiCover?.visibility = View.VISIBLE
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.also { it.screenBrightness = 0.01f }
+        startHeadSensors()
+        toast("DayWII ligado: segure a tela do celular para sair.")
+    }
+
+    private fun exitDayWii() {
+        if (!wiiOn) return
+        wiiOn = false
+        wii.active = false; renderer.wii = null; renderer.mainSkip = false
+        renderer.game.requestStop(); renderer.arcade.requestStop()
+        wiiCover?.visibility = View.GONE
+        window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+        toast("DayWII desligado.")
+    }
+
+    private fun wiiLaunch(id: String) {
+        if (!wiiOn) return
+        val lv = wii.level
+        when (id) {
+            "body" -> { bodyCalNeeded = true; toast("Fique de frente para a câmera do Dayly Body: calibrando."); return }
+            "saber" -> { renderer.arcade.requestStop(); playSaber(intArrayOf(90, 120, 150)[lv]) }
+            "tennis" -> playArcade(ArcadeGames.TENNIS, lv)
+            "shoot" -> playArcade(ArcadeGames.SHOOT, lv)
+            "fruits" -> playArcade(ArcadeGames.FRUIT, lv)
+        }
+        wii.screen = 1
+    }
+
+    private fun wiiTap() {
+        if (!wiiOn) return
+        if (wii.screen == 1) {
+            val over = renderer.arcade.over || renderer.game.over || (!renderer.arcade.active && !renderer.game.active)
+            if (over) { renderer.game.requestStop(); renderer.arcade.requestStop(); wii.screen = 0 }
+        } else wii.clickReq = true
+    }
+
+    private fun wiiBack() {
+        if (!wiiOn) return
+        if (wii.screen == 1) { renderer.game.requestStop(); renderer.arcade.requestStop(); wii.screen = 0 }
+        else exitDayWii()
+    }
+
+    /** Apontar com o celular: o eixo da frente do aparelho vira o cursor (deitado = ponta de cima; em pé = câmera de trás). */
+    private fun wiiPointer(r: FloatArray) {
+        val flat = Math.abs(r[10]) > 0.7f
+        val wx: Float; val wy: Float; val wz: Float
+        if (flat) { wx = r[1]; wy = r[5]; wz = r[9] } else { wx = -r[2]; wy = -r[6]; wz = -r[10] }
+        val yaw = Math.toDegrees(atan2(wx.toDouble(), wy.toDouble())).toFloat()
+        val pitch = Math.toDegrees(Math.asin(wz.toDouble().coerceIn(-1.0, 1.0))).toFloat()
+        if (wiiYaw0.isNaN() || wii.recenterReq) { wiiYaw0 = yaw; wiiPitch0 = pitch; wii.recenterReq = false }
+        var dy = yaw - wiiYaw0
+        while (dy > 180f) dy -= 360f; while (dy < -180f) dy += 360f
+        val tx = (0.5f + dy / 60f).coerceIn(0f, 1f)
+        val ty = (0.5f - (pitch - wiiPitch0) / 34f).coerceIn(0f, 1f)
+        wii.curX += (tx - wii.curX) * 0.35f
+        wii.curY += (ty - wii.curY) * 0.35f
     }
 
     private fun toast(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
@@ -1721,6 +1829,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun updateHud() {
+        if (wiiOn) wii.bodyOk = bodyOn && bodyState.recent(4000)
         val poses = lastPoses
         calib.leftConnected = sensorL?.state?.connected == true || gamepad.leftPresent
         calib.rightConnected = sensorR?.state?.connected == true || gamepad.rightPresent
@@ -1816,6 +1925,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     /** [matrix]: dispositivo -> mundo ENU (4x4 linha-principal). Vem do sensor de rotação ou do giroscópio digital. */
     private fun applyHeadMatrix(matrix: FloatArray) {
         if (matrix !== rIn) System.arraycopy(matrix, 0, rIn, 0, 16)
+        if (wiiOn) { wiiPointer(rIn); headEvents++; return }   // DayWII: giroscópio vira ponteiro; a visão fica parada
         val (ax, ay) = when (display?.rotation) {
             Surface.ROTATION_270 -> Pair(SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X)
             Surface.ROTATION_0 -> Pair(SensorManager.AXIS_X, SensorManager.AXIS_Y)
@@ -1934,6 +2044,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (d == null) {
                 cur?.dismiss(); tvPresentation = null
                 renderer.extSurface = null
+                if (wiiOn) { exitDayWii(); toast("A TV foi desconectada: DayWII encerrado.") }
                 return
             }
             if (cur != null && cur.display.displayId == d.displayId) return

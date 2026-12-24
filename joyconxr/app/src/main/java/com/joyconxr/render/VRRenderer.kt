@@ -292,6 +292,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         avatars?.vrm = vrmCurrent
         dockR.onCloseGame = { game.requestStop(); arcade.requestStop() }
         passTex = 0
+        wiiTex = 0
         envTex = 0
         passDirty = true
     }
@@ -374,7 +375,9 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         passActive = showPass && passTex != 0
 
-        if (stereo) {
+        if (mainSkip) {
+            // DayWII: celular escuro, nada a desenhar na tela dele
+        } else if (stereo) {
             val halfW = width / 2
             val aspect = halfW.toFloat() / height
             Matrix.perspectiveM(proj, 0, 90f, aspect, 0.05f, 50f)
@@ -408,6 +411,13 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var extH = 0
     @Volatile var extEnabled = true
     @Volatile var onExtStatus: ((String) -> Unit)? = null
+    /** DayWII: menu na TV e celular sem desenhar a cena principal. */
+    @Volatile var wii: com.joyconxr.ui.DayWii? = null
+    @Volatile var mainSkip = false
+    private val wiiBmp = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
+    private val wiiCanvas = Canvas(wiiBmp)
+    private var wiiTex = 0
+    private val wiiVp = FloatArray(16)
     private var ext: ExternalOutput? = null
     private var extFor: android.view.Surface? = null
 
@@ -427,6 +437,20 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         val o = ext ?: return
         if (!o.due()) return
+        val wi = wii
+        if (wi != null && wi.active && wi.screen == 0) {
+            if (wiiTex == 0) wiiTex = gl.createTexture()
+            o.frame { vx, vy, vw, vh ->
+                wi.draw(wiiCanvas, wiiBmp.width, wiiBmp.height)
+                gl.uploadTexture(wiiTex, wiiBmp)
+                GLES20.glViewport(vx, vy, vw, vh)
+                Matrix.orthoM(wiiVp, 0, -1f, 1f, -1f, 1f, -1f, 1f)
+                Matrix.setIdentityM(model, 0)
+                gl.texturedQuad(wiiVp, model, 2f, 2f, wiiTex, 1f)
+            }
+            GLES20.glViewport(0, 0, width, height)
+            return
+        }
         o.frame { vx, vy, vw, vh ->
             GLES20.glViewport(vx, vy, vw, vh)
             if (worldMode) GLES20.glClearColor(0.03f, 0.06f, 0.16f, 1f) else GLES20.glClearColor(0.04f, 0.05f, 0.08f, 1f)
