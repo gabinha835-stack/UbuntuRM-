@@ -18,7 +18,11 @@ class OnlineApp(
     private val onChanged: () -> Unit,
     private val onRename: () -> Unit,
     private val onSolo: () -> Unit = {},
-    private val soloActive: () -> Boolean = { false }
+    private val soloActive: () -> Boolean = { false },
+    private val cam: CameraControls? = null,
+    private val isRecording: () -> Boolean = { false },
+    private val elapsedMs: () -> Long = { 0L },
+    private val onRecord: () -> Unit = {}
 ) : PanelApp(
     if (world) "vrchat" else "online", if (world) "VR Chat" else "Online",
     if (world) 0xFF7C3AED.toInt() else 0xFF06B6D4.toInt(), if (world) "V" else "O"
@@ -27,6 +31,14 @@ class OnlineApp(
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
     private var hover = -1
+    private var camPage = false
+    private val camRects = listOf(
+        RectF(40f, 130f, 520f, 200f), RectF(540f, 130f, 980f, 200f),
+        RectF(40f, 216f, 520f, 286f), RectF(540f, 216f, 980f, 286f),
+        RectF(40f, 302f, 520f, 372f), RectF(540f, 302f, 980f, 372f),
+        RectF(40f, 410f, 520f, 480f)
+    )
+    private val camOpenRect = RectF(580f, 462f, 970f, 528f)
 
     // ids de botão: 0-9 dígitos, 10 apagar, 11 sala nova, 20 conectar, 21 cor, 22 forma, 23 câmera, 24 nome
     private fun keyRect(i: Int, out: RectF) {
@@ -45,12 +57,54 @@ class OnlineApp(
     private val btnIds get() = intArrayOf(20, 21, 22, 23, 24)
 
     private fun hit(x: Float, y: Float): Int {
+        if (camPage) { for ((i, rr) in camRects.withIndex()) if (rr.contains(x, y)) return 30 + i; return -1 }
+        if (world && cam != null && camOpenRect.contains(x, y)) return 25
         for (i in 0..11) { keyRect(i, r); if (r.contains(x, y)) return i }
         for (b in btnIds) { btnRect(b, r); if (r.contains(x, y)) return b }
         return -1
     }
 
+    private fun renderCamPage(c: Canvas) {
+        val cm = cam ?: return
+        c.drawColor(0xFF0B1020.toInt())
+        p.textAlign = Paint.Align.LEFT; p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 44f
+        c.drawText("CÂMERA DO MUNDO", 40f, 64f, p)
+        p.isFakeBoldText = false; p.textSize = 22f; p.color = 0xFFB8C4E0.toInt()
+        c.drawText("A tela da câmera fica sobre a mão esquerda. Mova a mão da câmera para mostrar outros ângulos.", 40f, 100f, p)
+        val on = cm.on(); val rec = isRecording()
+        val labels = listOf(
+            if (on) "CÂMERA: LIGADA" else "CÂMERA: DESLIGADA",
+            if (cm.portrait()) "EM PÉ (9:16)" else "DEITADO (16:9)",
+            if (cm.fixed()) "SOLTAR (NA MÃO)" else "PRENDER (TRIPÉ)",
+            if (cm.hand() == 0) "MÃO: ESQUERDA" else "MÃO: DIREITA",
+            if (cm.level()) "HORIZONTE: NIVELADO" else "HORIZONTE: LIVRE",
+            if (rec) "■  PARAR" else "●  GRAVAR",
+            "VOLTAR"
+        )
+        for ((i, rr) in camRects.withIndex()) {
+            p.color = when {
+                i == 0 && on -> 0xFF2563EB.toInt()
+                i == 5 -> if (rec) 0xFF334155.toInt() else 0xFFDC2626.toInt()
+                else -> 0xFF1E293B.toInt()
+            }
+            c.drawRoundRect(rr, 18f, 18f, p)
+            if (hover == 30 + i) { p.color = 0x33FFFFFF; c.drawRoundRect(rr, 18f, 18f, p) }
+            p.color = if (i in 1..4 && !on) 0xFF64748B.toInt() else Color.WHITE
+            p.textSize = 28f; p.isFakeBoldText = true; p.textAlign = Paint.Align.CENTER
+            c.drawText(labels[i], rr.centerX(), rr.centerY() + 10f, p)
+            p.isFakeBoldText = false
+        }
+        p.textAlign = Paint.Align.LEFT; p.textSize = 26f
+        if (rec) {
+            val sec = elapsedMs() / 1000
+            p.color = 0xFFEF4444.toInt(); c.drawText("● gravando %02d:%02d".format(sec / 60, sec % 60), 560f, 450f, p)
+        } else { p.color = 0xFFB8C4E0.toInt(); c.drawText(if (on) "Pronto para gravar pela câmera." else "Ligue a câmera para gravar por ela.", 560f, 450f, p) }
+        p.textSize = 20f; p.color = 0xFF94A3B8.toInt()
+        c.drawText("Escolha o formato antes de gravar. O vídeo vai para Filmes/Dayly.", 40f, 520f, p)
+    }
+
     override fun render(c: Canvas, w: Int, h: Int, dtMs: Long) {
+        if (camPage && cam != null) { renderCamPage(c); return }
         c.drawColor(0xFF0B1020.toInt())
         p.textAlign = Paint.Align.LEFT
         p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 44f
@@ -84,6 +138,14 @@ class OnlineApp(
             c.drawText(t, r.centerX(), r.centerY() + 13f, p)
         }
 
+        if (world && cam != null) {
+            p.color = if (cam.on()) 0xFF2563EB.toInt() else 0xFF7C3AED.toInt()
+            c.drawRoundRect(camOpenRect, 16f, 16f, p)
+            if (hover == 25) { p.color = 0x33FFFFFF; c.drawRoundRect(camOpenRect, 16f, 16f, p) }
+            p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 28f; p.textAlign = Paint.Align.CENTER
+            c.drawText("CÂMERA / GRAVAR", camOpenRect.centerX(), camOpenRect.centerY() + 10f, p)
+            p.isFakeBoldText = false
+        }
         p.textAlign = Paint.Align.LEFT; p.textSize = 24f
         p.color = when (session.state) {
             OnlineSession.State.ONLINE -> 0xFF4ADE80.toInt()
@@ -115,6 +177,18 @@ class OnlineApp(
         val h = hit(x, y)
         hover = h
         if (action != DOWN || h < 0) return
+        val cm = cam
+        when (h) {
+            25 -> camPage = true
+            30 -> cm?.toggleOn?.invoke()
+            31 -> cm?.togglePortrait?.invoke()
+            32 -> cm?.toggleFixed?.invoke()
+            33 -> cm?.toggleHand?.invoke()
+            34 -> cm?.toggleLevel?.invoke()
+            35 -> onRecord()
+            36 -> camPage = false
+        }
+        if (h >= 25) return
         when (h) {
             in 0..9 -> if (cfg.room.length < 6 && session.state == OnlineSession.State.IDLE) { cfg.room += h; onChanged() }
             10 -> if (cfg.room.isNotEmpty() && session.state == OnlineSession.State.IDLE) { cfg.room = cfg.room.dropLast(1); onChanged() }

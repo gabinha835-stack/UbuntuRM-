@@ -392,7 +392,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     true, onlineSession, onlineCfg,
                     { startOnline(true) }, { stopOnline() },
                     { saveOnlineCfg() }, { showNameDialog() },
-                    { toggleSolo() }, { renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE }
+                    { toggleSolo() }, { renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE },
+                    camControls, { renderer.recOn }, { renderer.recMs }, { toggleRecording() }
                 ),
                 ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
                 browserApp,
@@ -406,10 +407,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { bodyArms }, { setBodyArms(!bodyArms) }, { bodyCalNeeded = true; toast("Calibrando: fique de frente para o celular 2, olhando para a frente.") },
                     { bodyState.smoothLevel }, { cycleBodySmooth() }),
                 RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { micOn }, { toggleMic() }, { toggleRecording() },
-                    CameraControls({ renderer.camOn }, { toggleCam() }, { renderer.camPortrait }, { camSetting { renderer.camPortrait = !renderer.camPortrait; "camPortrait" to renderer.camPortrait } },
-                        { renderer.camFixed }, { renderer.requestCamFix(!renderer.camFixed); if (!renderer.camOn) toast("Ligue a câmera primeiro.") },
-                        { renderer.camHand }, { camSetting { renderer.camHand = 1 - renderer.camHand; "camHandL" to (renderer.camHand == 0) } },
-                        { renderer.camLevel }, { camSetting { renderer.camLevel = !renderer.camLevel; "camLevel" to renderer.camLevel } })),
+                    camControls),
                 PongApp(),
                 ArcadeApp("fruits", "Ninja de Frutas", 0xFFF97316.toInt(), "F", ArcadeGames.FRUIT, "NINJA DE FRUTAS",
                     listOf("O controle vira uma espada: corte as frutas com um golpe rápido.", "Bombas tiram vida; fruta que cai também. Você tem 3 vidas."),
@@ -1428,6 +1426,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.camOn = on
         if (!on) renderer.requestCamFix(false)
         toast(if (on) "Câmera ligada: a tela dela está sobre a mão esquerda." else "Câmera desligada.")
+    }
+
+    private val camControls: CameraControls by lazy {
+        CameraControls({ renderer.camOn }, { toggleCam() }, { renderer.camPortrait }, { camSetting { renderer.camPortrait = !renderer.camPortrait; "camPortrait" to renderer.camPortrait } },
+                                { renderer.camFixed }, { renderer.requestCamFix(!renderer.camFixed); if (!renderer.camOn) toast("Ligue a câmera primeiro.") },
+                                { renderer.camHand }, { camSetting { renderer.camHand = 1 - renderer.camHand; "camHandL" to (renderer.camHand == 0) } },
+                                { renderer.camLevel }, { camSetting { renderer.camLevel = !renderer.camLevel; "camLevel" to renderer.camLevel } })
     }
 
     private fun toggleRecording() {
