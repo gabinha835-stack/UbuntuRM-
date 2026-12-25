@@ -16,7 +16,8 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         // Moto G20 (Unisoc T700) é arm64-v8a; armeabi-v7a mantido por segurança.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // só 64 bits: tira as bibliotecas nativas de 32 bits (OpenCV, MediaPipe) e diminui o APK quase pela metade
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {

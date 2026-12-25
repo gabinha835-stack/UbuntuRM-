@@ -293,6 +293,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // limpeza silenciosa de cache com mais de 3 dias, fora da thread principal
+        Thread { cleanTemp(3L * 24 * 3600 * 1000) }.start()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -638,6 +640,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             b.text = if (on) "SAÍDA TV 16:9: ON" else "SAÍDA TV 16:9: OFF"
             if (on) refreshTvDisplay() else toast("Saída para TV desligada.")
         }
+        cfg("Tela", "LIMPAR TEMPORÁRIOS") { _ -> cleanTempNow() }
         cfg("Rastreio", "MODO JOGO: ${if (prefs.getBoolean("autoGame", true)) "ON" else "OFF"}") { b ->
             val on = !renderer.autoGameMode
             renderer.autoGameMode = on
@@ -1395,8 +1398,42 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     /** Linhas do diagnóstico (aparelho, sensores, rastreio, rede) para o testador copiar e enviar. */
+    // ------------------------------------------------------------------ armazenamento e arquivos temporários
+    private fun dirSize(f: java.io.File?): Long = when {
+        f == null || !f.exists() -> 0L
+        f.isFile -> f.length()
+        else -> (f.listFiles() ?: emptyArray()).sumOf { dirSize(it) }
+    }
+
+    /** Apaga arquivos temporários (cache do app, do navegador interno e restos de importação). Só mexe em cache: músicas, avatares e contas ficam. */
+    private fun cleanTemp(onlyOlderThanMs: Long): Long {
+        var freed = 0L
+        val now = System.currentTimeMillis()
+        fun purge(f: java.io.File) {
+            if (f.isDirectory) { f.listFiles()?.forEach { purge(it) }; if (onlyOlderThanMs == 0L) f.delete() }
+            else if (onlyOlderThanMs == 0L || now - f.lastModified() > onlyOlderThanMs) { val n = f.length(); if (f.delete()) freed += n }
+        }
+        try { cacheDir.listFiles()?.forEach { purge(it) } } catch (_: Throwable) {}
+        try { externalCacheDir?.listFiles()?.forEach { purge(it) } } catch (_: Throwable) {}
+        try {
+            // sobras de importação de músicas/avatares que não terminaram
+            for (d in listOf(songDir(), vrmDir())) d.listFiles()?.filter { it.name.endsWith(".tmp") || it.name.endsWith(".part") }?.forEach { val n = it.length(); if (it.delete()) freed += n }
+        } catch (_: Throwable) {}
+        return freed
+    }
+
+    private fun mb(b: Long) = "%.1f MB".format(b / 1048576.0)
+
+    private fun cleanTempNow() {
+        Thread {
+            val freed = cleanTemp(0L)
+            toast(if (freed > 0) "Limpeza feita: ${mb(freed)} liberados." else "Nada para limpar.")
+        }.start()
+    }
+
     private fun diagnosticLines(): List<String> {
         val out = ArrayList<String>()
+        out += "Armazenamento: cache ${mb(dirSize(cacheDir) + dirSize(externalCacheDir))} · músicas ${mb(dirSize(songDir()))} · avatares ${mb(dirSize(vrmDir()))}"
         out += "Dayly ${appVersion()} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})"
         out += "Aparelho: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · ABI ${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}"
         fun has(t: Int) = if (sm.getDefaultSensor(t) != null) "sim" else "não"

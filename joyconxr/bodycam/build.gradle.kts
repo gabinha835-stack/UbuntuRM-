@@ -15,7 +15,8 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // só 64 bits: tira as bibliotecas nativas de 32 bits (OpenCV, MediaPipe) e diminui o APK quase pela metade
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
