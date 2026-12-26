@@ -1,6 +1,9 @@
 // Apps: Relógio, Calculadora, Luz RGB, Desenho, Bolhas, Sensor, Sobre.
 #include "dayos.h"
 #include <math.h>
+#include <string>
+#include <algorithm>
+#include <cctype>
 
 lv_obj_t *buildSettings();   // settings.cpp
 
@@ -527,46 +530,49 @@ static lv_obj_t *buildInfo() {
 
 static lv_obj_t *brUrl, *brBody, *brStatus, *brKeyboard;
 
-static String brHtmlText(const String &html) {
-    String out; out.reserve(1800);
+static std::string brHtmlText(const std::string &html) {
+    std::string out;
+    out.reserve(1800);
     bool tag = false, script = false;
-    String token;
-    for (size_t i = 0; i < html.length() && out.length() < 1700; ++i) {
+    for (size_t i = 0; i < html.size() && out.size() < 1700; ++i) {
         char ch = html[i];
         if (ch == '<') {
-            tag = true; token = "";
-            String low = html.substring(i, min((int)html.length(), (int)i + 8));
-            low.toLowerCase();
-            if (low.startsWith("<script") || low.startsWith("<style")) script = true;
-            if (low.startsWith("</script") || low.startsWith("</style")) script = false;
+            tag = true;
+            std::string low = html.substr(i, 8);
+            std::transform(low.begin(), low.end(), low.begin(),
+                [](unsigned char c) { return (char)std::tolower(c); });
+            if (low.rfind("<script", 0) == 0 || low.rfind("<style", 0) == 0) script = true;
+            if (low.rfind("</script", 0) == 0 || low.rfind("</style", 0) == 0) script = false;
             continue;
         }
         if (tag) {
             if (ch == '>') {
                 tag = false;
-                if (out.length() && out[out.length()-1] != ' ') out += ' ';
+                if (!out.empty() && out.back() != ' ') out += ' ';
             }
             continue;
         }
         if (script) continue;
         if (ch == '&') {
-            int semi = html.indexOf(';', i);
-            if (semi > (int)i && semi - (int)i < 8) {
-                String ent = html.substring(i, semi + 1);
+            size_t semi = html.find(';', i);
+            if (semi != std::string::npos && semi > i && semi - i < 8) {
+                std::string ent = html.substr(i, semi - i + 1);
                 if (ent == "&amp;") out += '&';
                 else if (ent == "&lt;") out += '<';
                 else if (ent == "&gt;") out += '>';
                 else if (ent == "&quot;") out += '"';
                 else if (ent == "&nbsp;") out += ' ';
-                i = semi; continue;
+                i = semi;
+                continue;
             }
         }
         if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
-        if (ch == ' ' && (!out.length() || out[out.length()-1] == ' ')) continue;
+        if (ch == ' ' && (out.empty() || out.back() == ' ')) continue;
         out += ch;
     }
-    out.trim();
-    return out;
+    size_t first = out.find_first_not_of(' ');
+    size_t last = out.find_last_not_of(' ');
+    return first == std::string::npos ? std::string() : out.substr(first, last - first + 1);
 }
 
 static void brFocus(lv_event_t *e) {
@@ -578,14 +584,15 @@ static void brKeyboardEvt(lv_event_t *e) {
 }
 
 static void brGo(lv_event_t *) {
-    String url = lv_textarea_get_text(brUrl);
-    url.trim();
-    if (!url.length()) url = "https://example.com";
-    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
+    std::string url = lv_textarea_get_text(brUrl);
+    size_t first = url.find_first_not_of(" \t\r\n");
+    size_t last = url.find_last_not_of(" \t\r\n");
+    url = first == std::string::npos ? std::string() : url.substr(first, last - first + 1);
+    if (url.empty()) url = "https://example.com";
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) url = "https://" + url;
     lv_textarea_set_text(brUrl, url.c_str());
     lv_obj_add_flag(brKeyboard, LV_OBJ_FLAG_HIDDEN);
 #ifdef __EMSCRIPTEN__
-    // O simulador usa o navegador real do dispositivo para abrir o site.
     EM_ASM({ window.location.href = UTF8ToString($0); }, url.c_str());
 #else
     if (WiFi.status() != WL_CONNECTED) {
@@ -606,29 +613,31 @@ static void brGo(lv_event_t *) {
         return;
     }
     esp_err_t err = esp_http_client_open(client, 0);
-    String body; body.reserve(5000);
+    std::string body;
+    body.reserve(5000);
     if (err == ESP_OK) {
         int64_t len = esp_http_client_fetch_headers(client);
         int code = esp_http_client_get_status_code(client);
         uint8_t buf[512];
-        while (body.length() < 6000) {
+        while (body.size() < 6000) {
             int n = esp_http_client_read(client, (char *)buf, sizeof(buf));
             if (n <= 0) break;
-            int take = min(n, 6000 - (int)body.length());
-            body.concat((const char *)buf, take);
-            if (len > 0 && body.length() >= len) break;
+            size_t take = std::min((size_t)n, (size_t)(6000 - body.size()));
+            body.append((const char *)buf, take);
+            if (len > 0 && body.size() >= (size_t)len) break;
         }
-        char stat[64];
-        snprintf(stat, sizeof(stat), "HTTP %d • %u bytes • texto simplificado", code, (unsigned)body.length());
+        char stat[80];
+        snprintf(stat, sizeof(stat), "HTTP %d | %u bytes | texto simplificado", code, (unsigned)body.size());
         lv_label_set_text(brStatus, stat);
-        String plain = brHtmlText(body);
-        if (!plain.length()) plain = "A página não retornou texto legível. Sites com JavaScript pesado não são compatíveis.";
+        std::string plain = brHtmlText(body);
+        if (plain.empty()) plain = "A página não retornou texto legível. Sites com JavaScript pesado não são compatíveis.";
         lv_label_set_text(brBody, plain.c_str());
     } else {
         lv_label_set_text(brStatus, "Falha na conexão TLS/rede. Confira a URL e o Wi-Fi.");
         lv_label_set_text(brBody, "O DayBrowse mostra texto HTML simplificado. Não executa JavaScript, vídeos ou páginas complexas.");
     }
-    if (client) { esp_http_client_close(client); esp_http_client_cleanup(client); }
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
 #endif
 }
 
@@ -647,7 +656,7 @@ lv_obj_t *buildBrowser() {
     lv_obj_add_event_cb(brUrl, brFocus, LV_EVENT_FOCUSED, NULL);
     lv_obj_add_event_cb(brUrl, brFocus, LV_EVENT_CLICKED, NULL);
     chip(scr, "Ir", 238, 48, 70, 32, brGo, NULL);
-    brStatus = label(scr, "Navegação leve • texto simplificado", &font_pt_14, C(0xD8DCF5), 12, 86);
+    brStatus = label(scr, "Navegação leve | texto simplificado", &font_pt_14, C(0xD8DCF5), 12, 86);
     lv_obj_t *panel = glassPanel(scr, 10, 108, 300, 94, 12, false);
     lv_obj_set_scroll_dir(panel, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_AUTO);
@@ -663,6 +672,101 @@ lv_obj_t *buildBrowser() {
     return scr;
 }
 
+// =================================================================== DAYLY AEGIS - diagnóstico passivo de redes autorizadas
+static lv_obj_t *aegisList, *aegisState, *aegisSummary;
+#ifndef __EMSCRIPTEN__
+static bool aegisScanning = false;
+static void aegisRenderNetworks() {
+    if (!aegisList) return;
+    lv_obj_clean(aegisList);
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING || n == WIFI_SCAN_FAILED) {
+        lv_label_set_text(aegisState, n == WIFI_SCAN_RUNNING ? "Analisando redes próximas..." : "Falha na leitura. Tente novamente.");
+        return;
+    }
+    if (n <= 0) {
+        lv_label_set_text(aegisState, "Nenhuma rede encontrada.");
+        return;
+    }
+    char summary[48]; snprintf(summary, sizeof(summary), "%d redes visíveis", n);
+    lv_label_set_text(aegisState, summary);
+    for (int i = 0; i < n && i < 5; ++i) {
+        String ssid = WiFi.SSID(i); if (!ssid.length()) ssid = "Rede oculta";
+        char line[100];
+        snprintf(line, sizeof(line), "%s | %d dBm CH %d", ssid.c_str(), WiFi.RSSI(i), WiFi.channel(i));
+        lv_obj_t *row = lv_obj_create(aegisList);
+        lv_obj_set_width(row, 278); lv_obj_set_height(row, 22);
+        lv_obj_set_style_bg_opa(row, LV_OPA_20, 0);
+        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_radius(row, 8, 0);
+        lv_obj_set_style_pad_all(row, 3, 0);
+        label(row, line, &font_pt_14, lv_color_white(), 3, 2);
+    }
+    WiFi.scanDelete(); aegisScanning = false;
+}
+static void aegisRefresh(lv_event_t *) {
+    if (!netConnected()) {
+        lv_label_set_text(aegisState, "Conecte o Wi-Fi em Ajustes para testar a rede local.");
+        return;
+    }
+    lv_obj_clean(aegisList);
+    lv_label_set_text(aegisState, "Iniciando varredura passiva...");
+    WiFi.scanDelete(); WiFi.scanNetworks(true, true); aegisScanning = true;
+}
+static void aegisTick(lv_timer_t *) {
+    if (aegisScanning && WiFi.scanComplete() != WIFI_SCAN_RUNNING) aegisRenderNetworks();
+    if (aegisSummary) {
+        char b[96];
+        if (netConnected()) snprintf(b, sizeof(b), "IP %s | Sinal %d dBm", netIp().c_str(), netRssi());
+        else snprintf(b, sizeof(b), "Wi-Fi desconectado");
+        lv_label_set_text(aegisSummary, b);
+    }
+}
+#else
+static void aegisRenderNetworks() {
+    if (!aegisList) return;
+    lv_obj_clean(aegisList);
+    const char *demo[] = {"DEMO-LAB-2G | -48 dBm | CH 6","REDE-EXEMPLO | -67 dBm | CH 11","GUEST-DEMO | -79 dBm | CH 1"};
+    for (int i = 0; i < 3; ++i) {
+        lv_obj_t *row = lv_obj_create(aegisList);
+        lv_obj_set_width(row, 278); lv_obj_set_height(row, 22);
+        lv_obj_set_style_bg_opa(row, LV_OPA_20, 0);
+        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_radius(row, 8, 0);
+        lv_obj_set_style_pad_all(row, 3, 0);
+        label(row, demo[i], &font_pt_14, lv_color_white(), 3, 2);
+    }
+    lv_label_set_text(aegisState, "DEMO: redes fictícias (não são leituras reais)");
+}
+static void aegisRefresh(lv_event_t *) { aegisRenderNetworks(); }
+static void aegisTick(lv_timer_t *) {
+    if (aegisSummary) lv_label_set_text(aegisSummary, "SIMULADO | IP 192.168.0.7 | Sinal -55 dBm");
+}
+#endif
+static lv_obj_t *buildAegis() {
+    lv_obj_t *scr = appScreen("Dayly Aegis");
+    lv_obj_t *head = glassPanel(scr, 10, 48, 300, 42, 14);
+    label(head, "NETWORK DEFENSE / LAB", &font_pt_14, lv_color_white(), 10, 5);
+    aegisSummary = label(scr, "", &font_pt_14, C(0xD8DCF5), 14, 94);
+#ifdef __EMSCRIPTEN__
+    aegisState = label(scr, "Modo navegador: scanner Wi-Fi real indisponível", &font_pt_14, lv_color_white(), 14, 114);
+#else
+    aegisState = label(scr, "Scanner passivo de redes próximas", &font_pt_14, lv_color_white(), 14, 114);
+#endif
+    aegisList = lv_obj_create(scr);
+    lv_obj_set_pos(aegisList, 12, 136); lv_obj_set_size(aegisList, 296, 70);
+    lv_obj_set_style_bg_opa(aegisList, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(aegisList, 0, 0);
+    lv_obj_set_style_pad_all(aegisList, 0, 0);
+    lv_obj_set_style_pad_row(aegisList, 3, 0);
+    lv_obj_set_flex_flow(aegisList, LV_FLEX_FLOW_COLUMN);
+    chip(scr, "Atualizar", 105, 210, 110, 24, aegisRefresh, NULL);
+    aegisTick(NULL); uiTimer(scr, aegisTick, 500, NULL);
+    return scr;
+}
+
 // =================================================================== despacho
 lv_obj_t *buildApp(int app) {
     switch (app) {
@@ -674,6 +778,7 @@ lv_obj_t *buildApp(int app) {
     case APP_SENSOR: return buildSensor();
     case APP_INFO: return buildInfo();
     case APP_BROWSER: return buildBrowser();
+    case APP_AEGIS: return buildAegis();
     default: return buildSettings();
     }
 }
