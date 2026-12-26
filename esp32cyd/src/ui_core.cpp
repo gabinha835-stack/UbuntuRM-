@@ -1,8 +1,8 @@
 // Núcleo visual do DayOS: papel de parede, "vidro", ícones, barra de status, navegação.
 #include "dayos.h"
 
-const char *APP_NAMES[APP_COUNT] = {"Relógio", "Calc", "Luz RGB", "Desenho", "Bolhas", "Sensor", "Sobre", "Ajustes", "DayBrowse"};
-const char *APP_SHORT[APP_COUNT] = {"Hora", "Calc", "Luz", "Arte", "Jogo", "Lux", "Info", "Config", "Web"};
+const char *APP_NAMES[APP_COUNT] = {"Relógio", "Calc", "Luz RGB", "Desenho", "Bolhas", "Sensor", "Sobre", "Ajustes", "DayBrowse", "Dayly Aegis"};
+const char *APP_SHORT[APP_COUNT] = {"Hora", "Calc", "Luz", "Arte", "Jogo", "Lux", "Info", "Config", "Web", "Net"};
 
 const Wall WALLS[4] = {
     {0x0B1430, 0x2B1B5E, 0x3B82F6, 0xA855F7, 0x22D3EE, "Aurora"},
@@ -221,8 +221,8 @@ static lv_obj_t *bar(lv_obj_t *p, float s, float x, float y, float w, float h, u
 static void openAppCb(lv_event_t *e) { uiOpenApp((int)(intptr_t)lv_event_get_user_data(e)); }
 
 lv_obj_t *appIcon(lv_obj_t *parent, int app, int x, int y, int size) {
-    static const uint32_t g1[APP_COUNT] = {0x3A3A3C, 0xFFA63A, 0xFFE259, 0xB59CE8, 0x4FC3F7, 0x3DDC97, 0x6CA8FF, 0xA7ADB8, 0x38BDF8};
-    static const uint32_t g2[APP_COUNT] = {0x0B0B0D, 0xFF7A00, 0xFF9A3C, 0xFF9BC7, 0x2563EB, 0x059669, 0x6366F1, 0x6B7280, 0x1D4ED8};
+    static const uint32_t g1[APP_COUNT] = {0x3A3A3C, 0xFFA63A, 0xFFE259, 0xB59CE8, 0x4FC3F7, 0x3DDC97, 0x6CA8FF, 0xA7ADB8, 0x38BDF8, 0x16A34A};
+    static const uint32_t g2[APP_COUNT] = {0x0B0B0D, 0xFF7A00, 0xFF9A3C, 0xFF9BC7, 0x2563EB, 0x059669, 0x6366F1, 0x6B7280, 0x1D4ED8, 0x14532D};
     float s = (float)size;
     lv_obj_t *ic = box(parent, x, y, size, size);
     lv_obj_add_flag(ic, LV_OBJ_FLAG_CLICKABLE);
@@ -277,6 +277,13 @@ lv_obj_t *appIcon(lv_obj_t *parent, int app, int x, int y, int size) {
         dot(ic, s, .5, .5, .62, 0xFFFFFF, .06);
         dot(ic, s, .5, .34, .09, 0xFFFFFF);
         bar(ic, s, .46, .45, .08, .24, 0xFFFFFF, 2);
+        break;
+    case APP_AEGIS:
+        dot(ic, s, .5, .5, .72, 0xFFFFFF, .08);
+        bar(ic, s, .27, .22, .46, .12, 0xFFFFFF, 3);
+        bar(ic, s, .27, .22, .12, .48, 0xFFFFFF, 3);
+        bar(ic, s, .61, .22, .12, .48, 0xFFFFFF, 3);
+        bar(ic, s, .34, .62, .32, .12, 0xFFFFFF, 3);
         break;
     case APP_BROWSER:
         dot(ic, s, .5, .5, .68, 0xFFFFFF, .055);
