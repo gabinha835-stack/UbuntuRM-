@@ -446,11 +446,11 @@ static lv_obj_t *buildTsundere() {
     lv_obj_set_width(M.bubbleTxt, 144);
     lv_label_set_long_mode(M.bubbleTxt, LV_LABEL_LONG_WRAP);
 
-    // ---- ícones 4x2
+    // ---- ícones em grade compacta
     for (int i = 0; i < APP_COUNT; i++) {
         int cx = 152 + (i % 4) * 44, row = i / 4;
-        appIcon(scr, i, cx - 19 + 4, 92 + row * 58, 38);
-        labelC(scr, APP_SHORT[i], &font_pt_14, C(0x7A2E55), cx + 4, 131 + row * 58, 52);
+        appIcon(scr, i, cx - 17 + 4, 86 + row * 42, 34);
+        labelC(scr, APP_SHORT[i], &font_pt_14, C(0x7A2E55), cx + 4, 120 + row * 42, 52);
     }
     homePill(scr, true);
 
