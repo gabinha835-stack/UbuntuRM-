@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>DayOS (simulador no navegador)</title>
+<style>
+ body{margin:0;background:#0d0f17;color:#dfe3f5;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:12px;-webkit-user-select:none;user-select:none}
+ .board{background:#1b1e2c;border-radius:18px;padding:14px;box-shadow:0 8px 30px #0008;position:relative}
+ canvas{display:block;width:min(92vw,640px);aspect-ratio:4/3;border-radius:6px;background:#000;touch-action:none;image-rendering:auto;transition:filter .1s}
+ .led{position:absolute;right:20px;top:20px;width:10px;height:10px;border-radius:50%;background:#000;box-shadow:0 0 0 2px #0006}
+ .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:12px 0;max-width:640px}
+ button{background:#2b3050;color:#fff;border:0;border-radius:20px;padding:9px 14px;font-size:14px}
+ button.on{background:#3e91ff}
+ label{display:flex;align-items:center;gap:8px}
+ .note{max-width:560px;text-align:center;color:#8f96b8;font-size:12px;line-height:1.4}
+</style></head><body>
+<div class="board"><canvas id="c" width="320" height="240"></canvas><div class="led" id="led"></div></div>
+<div class="row" id="launch"></div>
+<div class="row"><label>Luz ambiente (simula o LDR) <input id="ldr" type="range" min="0" max="100" value="62"></label>
+<button id="redo">Reiniciar</button></div>
+<p class="note">Simulador da interface do DayOS: é o mesmo código LVGL do firmware, compilado para o navegador. Tela, toque, LED, sensor de luz e Wi-Fi são simulados. Não é o firmware real nem prova que ele funciona na placa.</p>
+<script>
+var launchers=["Vidro","Cartões","Tsundere","One UI"], cur=0, wizDone=false, mod;
+window.ldrPct=62;
+var cv=document.getElementById('c'), ctx=cv.getContext('2d'), img=ctx.createImageData(320,240);
+function blit(a){img.data.set(a);ctx.putImageData(img,0,0);}
+function setBl(p){cv.style.filter='brightness('+(0.15+0.85*p/100)+')';}
+function setLed(r,g,b){document.getElementById('led').style.background='rgb('+r+','+g+','+b+')';}
+document.getElementById('ldr').oninput=function(){window.ldrPct=+this.value;};
+function boot(){ if(mod) mod._web_boot(cur, (cur==3&&!wizDone)?0:1); }
+function ready(){ mod=Module;
+  var box=document.getElementById('launch');
+  launchers.forEach(function(n,i){var b=document.createElement('button');b.textContent=n;b.onclick=function(){cur=i;mark();boot();};box.appendChild(b);});
+  function mark(){[].forEach.call(box.children,function(b,i){b.className=i==cur?'on':'';});}
+  mark();
+  document.getElementById('redo').onclick=function(){wizDone=false;boot();};
+  function pos(e){var r=cv.getBoundingClientRect();return [Math.max(0,Math.min(319,(e.clientX-r.left)*320/r.width))|0,Math.max(0,Math.min(239,(e.clientY-r.top)*240/r.height))|0];}
+  cv.addEventListener('pointerdown',function(e){cv.setPointerCapture(e.pointerId);var p=pos(e);mod._web_pointer(p[0],p[1],1);e.preventDefault();});
+  cv.addEventListener('pointermove',function(e){if(e.buttons||e.pressure>0){var p=pos(e);mod._web_pointer(p[0],p[1],1);}});
+  function up(e){var p=pos(e);mod._web_pointer(p[0],p[1],0);}
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+}
+var Module={canvas:cv,onRuntimeInitialized:function(){mod=Module;}};
+</script>
+{{{ SCRIPT }}}
+</body></html>

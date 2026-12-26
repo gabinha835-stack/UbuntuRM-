@@ -1,0 +1,38 @@
+name: DayOS web (simulador no navegador)
+
+on:
+  push:
+    branches: [joyconxr]
+    paths: ["esp32cyd/**", ".github/workflows/dayos-web.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.64
+      - name: Baixa o LVGL 8.3.11
+        run: git clone --depth 1 --branch v8.3.11 https://github.com/lvgl/lvgl.git /tmp/lvgl
+      - name: Compila para WebAssembly
+        env:
+          LVGL: /tmp/lvgl
+        run: bash esp32cyd/web/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dayos-web
+          path: esp32cyd/web/out/dayos-web.html
+      - name: Publica release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=dayos-web
+          gh release delete $tag --cleanup-tag -y || true
+          gh release create $tag esp32cyd/web/out/dayos-web.html --prerelease --target ${{ github.sha }} \
+            --title "DayOS no navegador (build ${{ github.run_number }})" \
+            --notes "Simulador da interface DayOS. Baixe o dayos-web.html e abra no navegador. Não é o firmware real."
