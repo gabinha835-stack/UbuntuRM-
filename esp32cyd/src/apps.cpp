@@ -561,7 +561,7 @@ static String brHtmlText(const String &html) {
                 i = semi; continue;
             }
         }
-        if (ch == '\\n' || ch == '\\r' || ch == '\\t') ch = ' ';
+        if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
         if (ch == ' ' && (!out.length() || out[out.length()-1] == ' ')) continue;
         out += ch;
     }
@@ -599,7 +599,7 @@ static void brGo(lv_event_t *) {
     cfg.timeout_ms = 9000;
     cfg.buffer_size = 1024;
     cfg.user_agent = "DayBrowse/1.0 (DayOS)";
-    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.crt_bundle_attach = arduino_esp_crt_bundle_attach;
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) {
         lv_label_set_text(brStatus, "Não foi possível iniciar a conexão.");
@@ -632,7 +632,7 @@ static void brGo(lv_event_t *) {
 #endif
 }
 
-static lv_obj_t *buildBrowser() {
+lv_obj_t *buildBrowser() {
     lv_obj_t *scr = appScreen("DayBrowse");
     brUrl = lv_textarea_create(scr);
     lv_obj_set_pos(brUrl, 10, 48); lv_obj_set_size(brUrl, 218, 32);
