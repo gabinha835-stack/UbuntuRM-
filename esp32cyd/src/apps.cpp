@@ -515,6 +515,153 @@ static lv_obj_t *buildInfo() {
     return scr;
 }
 
+
+// =================================================================== DAYBROWSE
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#else
+#include <esp_http_client.h>
+#include <esp_crt_bundle.h>
+#endif
+
+static lv_obj_t *brUrl, *brBody, *brStatus, *brKeyboard;
+
+static String brHtmlText(const String &html) {
+    String out; out.reserve(1800);
+    bool tag = false, script = false;
+    String token;
+    for (size_t i = 0; i < html.length() && out.length() < 1700; ++i) {
+        char ch = html[i];
+        if (ch == '<') {
+            tag = true; token = "";
+            String low = html.substring(i, min((int)html.length(), (int)i + 8));
+            low.toLowerCase();
+            if (low.startsWith("<script") || low.startsWith("<style")) script = true;
+            if (low.startsWith("</script") || low.startsWith("</style")) script = false;
+            continue;
+        }
+        if (tag) {
+            if (ch == '>') {
+                tag = false;
+                if (out.length() && out[out.length()-1] != ' ') out += ' ';
+            }
+            continue;
+        }
+        if (script) continue;
+        if (ch == '&') {
+            int semi = html.indexOf(';', i);
+            if (semi > (int)i && semi - (int)i < 8) {
+                String ent = html.substring(i, semi + 1);
+                if (ent == "&amp;") out += '&';
+                else if (ent == "&lt;") out += '<';
+                else if (ent == "&gt;") out += '>';
+                else if (ent == "&quot;") out += '"';
+                else if (ent == "&nbsp;") out += ' ';
+                i = semi; continue;
+            }
+        }
+        if (ch == '\\n' || ch == '\\r' || ch == '\\t') ch = ' ';
+        if (ch == ' ' && (!out.length() || out[out.length()-1] == ' ')) continue;
+        out += ch;
+    }
+    out.trim();
+    return out;
+}
+
+static void brFocus(lv_event_t *e) {
+    lv_keyboard_set_textarea(brKeyboard, lv_event_get_target(e));
+    lv_obj_clear_flag(brKeyboard, LV_OBJ_FLAG_HIDDEN);
+}
+static void brKeyboardEvt(lv_event_t *e) {
+    if (lv_event_get_code(e) == LV_EVENT_READY) lv_obj_add_flag(brKeyboard, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void brGo(lv_event_t *) {
+    String url = lv_textarea_get_text(brUrl);
+    url.trim();
+    if (!url.length()) url = "https://example.com";
+    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
+    lv_textarea_set_text(brUrl, url.c_str());
+    lv_obj_add_flag(brKeyboard, LV_OBJ_FLAG_HIDDEN);
+#ifdef __EMSCRIPTEN__
+    // O simulador usa o navegador real do dispositivo para abrir o site.
+    EM_ASM({ window.location.href = UTF8ToString($0); }, url.c_str());
+#else
+    if (WiFi.status() != WL_CONNECTED) {
+        lv_label_set_text(brStatus, "Conecte o Wi-Fi em Ajustes primeiro.");
+        return;
+    }
+    lv_label_set_text(brStatus, "Carregando página segura...");
+    lv_label_set_text(brBody, "Buscando conteúdo...");
+    esp_http_client_config_t cfg = {};
+    cfg.url = url.c_str();
+    cfg.timeout_ms = 9000;
+    cfg.buffer_size = 1024;
+    cfg.user_agent = "DayBrowse/1.0 (DayOS)";
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        lv_label_set_text(brStatus, "Não foi possível iniciar a conexão.");
+        return;
+    }
+    esp_err_t err = esp_http_client_open(client, 0);
+    String body; body.reserve(5000);
+    if (err == ESP_OK) {
+        int64_t len = esp_http_client_fetch_headers(client);
+        int code = esp_http_client_get_status_code(client);
+        uint8_t buf[512];
+        while (body.length() < 6000) {
+            int n = esp_http_client_read(client, (char *)buf, sizeof(buf));
+            if (n <= 0) break;
+            int take = min(n, 6000 - (int)body.length());
+            body.concat((const char *)buf, take);
+            if (len > 0 && body.length() >= len) break;
+        }
+        char stat[64];
+        snprintf(stat, sizeof(stat), "HTTP %d • %u bytes • texto simplificado", code, (unsigned)body.length());
+        lv_label_set_text(brStatus, stat);
+        String plain = brHtmlText(body);
+        if (!plain.length()) plain = "A página não retornou texto legível. Sites com JavaScript pesado não são compatíveis.";
+        lv_label_set_text(brBody, plain.c_str());
+    } else {
+        lv_label_set_text(brStatus, "Falha na conexão TLS/rede. Confira a URL e o Wi-Fi.");
+        lv_label_set_text(brBody, "O DayBrowse mostra texto HTML simplificado. Não executa JavaScript, vídeos ou páginas complexas.");
+    }
+    if (client) { esp_http_client_close(client); esp_http_client_cleanup(client); }
+#endif
+}
+
+static lv_obj_t *buildBrowser() {
+    lv_obj_t *scr = appScreen("DayBrowse");
+    brUrl = lv_textarea_create(scr);
+    lv_obj_set_pos(brUrl, 10, 48); lv_obj_set_size(brUrl, 218, 32);
+    lv_textarea_set_one_line(brUrl, true);
+    lv_textarea_set_placeholder_text(brUrl, "https://site.com");
+    lv_textarea_set_text(brUrl, "https://example.com");
+    lv_obj_set_style_radius(brUrl, 9, 0);
+    lv_obj_set_style_bg_color(brUrl, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(brUrl, 45, 0);
+    lv_obj_set_style_text_color(brUrl, lv_color_white(), 0);
+    lv_obj_set_style_text_font(brUrl, &font_pt_14, 0);
+    lv_obj_add_event_cb(brUrl, brFocus, LV_EVENT_FOCUSED, NULL);
+    lv_obj_add_event_cb(brUrl, brFocus, LV_EVENT_CLICKED, NULL);
+    chip(scr, "Ir", 238, 48, 70, 32, brGo, NULL);
+    brStatus = label(scr, "Navegação leve • texto simplificado", &font_pt_14, C(0xD8DCF5), 12, 86);
+    lv_obj_t *panel = glassPanel(scr, 10, 108, 300, 94, 12, false);
+    lv_obj_set_scroll_dir(panel, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_AUTO);
+    brBody = label(panel, "Digite um endereço e toque em Ir. No ESP32, páginas são exibidas como texto; no simulador, o site abre no navegador do dispositivo.", &font_pt_14, lv_color_white(), 8, 6);
+    lv_obj_set_width(brBody, 278);
+    lv_label_set_long_mode(brBody, LV_LABEL_LONG_WRAP);
+    brKeyboard = lv_keyboard_create(scr);
+    lv_obj_set_size(brKeyboard, 320, 128);
+    lv_obj_set_pos(brKeyboard, 0, 112);
+    lv_obj_add_flag(brKeyboard, LV_OBJ_FLAG_HIDDEN);
+    lv_keyboard_set_textarea(brKeyboard, brUrl);
+    lv_obj_add_event_cb(brKeyboard, brKeyboardEvt, LV_EVENT_READY, NULL);
+    return scr;
+}
+
 // =================================================================== despacho
 lv_obj_t *buildApp(int app) {
     switch (app) {
@@ -525,6 +672,7 @@ lv_obj_t *buildApp(int app) {
     case APP_BUBBLES: return buildBubbles();
     case APP_SENSOR: return buildSensor();
     case APP_INFO: return buildInfo();
+    case APP_BROWSER: return buildBrowser();
     default: return buildSettings();
     }
 }
