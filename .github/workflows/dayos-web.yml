@@ -19,6 +19,8 @@ jobs:
           base64 -d esp32cyd/dayly-aegis-web.patch.gz.b64 | gzip -d > /tmp/dayly-aegis-web.patch
           git apply --check /tmp/dayly-aegis-web.patch
           git apply /tmp/dayly-aegis-web.patch
+      - name: Ajusta a tela do navegador para 9:16
+        run: python3 esp32cyd/apply-portrait-web.py
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: 3.1.64
