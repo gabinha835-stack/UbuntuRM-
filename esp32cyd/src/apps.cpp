@@ -520,6 +520,7 @@ static lv_obj_t *buildInfo() {
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #else
+#include <WiFi.h>
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #endif
