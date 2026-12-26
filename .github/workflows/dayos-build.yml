@@ -1,0 +1,49 @@
+name: DayOS (ESP32 CYD) build
+
+on:
+  push:
+    branches: [joyconxr]
+    paths: ["esp32cyd/**", ".github/workflows/dayos-build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('esp32cyd/platformio.ini') }}
+      - name: Instala PlatformIO
+        run: pip install platformio
+      - name: Compila as duas versões de tela
+        working-directory: esp32cyd
+        run: pio run -e cyd_ili9341 -e cyd_st7789
+      - name: Junta bootloader + partições + app num .bin só (gravar em 0x0)
+        working-directory: esp32cyd
+        run: |
+          mkdir -p out
+          BOOTAPP=$(find ~/.platformio/packages -name boot_app0.bin | head -1)
+          for env in cyd_ili9341 cyd_st7789; do
+            d=.pio/build/$env
+            python -m esptool --chip esp32 merge_bin -o out/dayos-$env.bin \
+              --flash_mode dio --flash_freq 40m --flash_size 4MB \
+              0x1000 $d/bootloader.bin 0x8000 $d/partitions.bin 0xe000 $BOOTAPP 0x10000 $d/firmware.bin
+          done
+          ls -l out
+      - name: Publica release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=dayos-latest
+          gh release delete $tag --cleanup-tag -y || true
+          gh release create $tag esp32cyd/out/*.bin --prerelease --target ${{ github.sha }} \
+            --title "DayOS (build ${{ github.run_number }})" \
+            --notes "Firmware DayOS para ESP32-2432S028R. Grave o .bin em 0x0. Veja esp32cyd/README.md. Não testado em placa real."
