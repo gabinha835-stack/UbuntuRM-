@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Integra o Dayly Aegis no simulador HTML
+        run: |
+          base64 -d esp32cyd/dayly-aegis-web.patch.gz.b64 | gzip -d > /tmp/dayly-aegis-web.patch
+          git apply --check /tmp/dayly-aegis-web.patch
+          git apply /tmp/dayly-aegis-web.patch
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: 3.1.64
@@ -34,5 +39,5 @@ jobs:
           tag=dayos-web
           gh release delete $tag --cleanup-tag -y || true
           gh release create $tag esp32cyd/web/out/dayos-web.html --prerelease --target ${{ github.sha }} \
-            --title "DayOS no navegador (build ${{ github.run_number }})" \
-            --notes "Simulador da interface DayOS. Baixe o dayos-web.html e abra no navegador. Não é o firmware real."
+            --title "DayOS + Dayly Aegis no navegador (build ${{ github.run_number }})" \
+            --notes "Simulador HTML/WebAssembly do DayOS com o app Dayly Aegis. O scanner no navegador usa redes DEMO fictícias; leitura Wi-Fi real só no firmware ESP32."
