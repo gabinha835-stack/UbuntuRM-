@@ -26,6 +26,8 @@ jobs:
       - name: Compila as duas versões de tela
         working-directory: esp32cyd
         run: pio run -e cyd_ili9341 -e cyd_st7789
+      - name: Instala esptool
+        run: pip install esptool
       - name: Junta bootloader + partições + app num .bin só (gravar em 0x0)
         working-directory: esp32cyd
         run: |
