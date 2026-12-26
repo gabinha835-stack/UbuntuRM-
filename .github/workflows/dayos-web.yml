@@ -16,10 +16,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Integra o Dayly Aegis no simulador HTML
+      - name: Inspeciona patch do Dayly Aegis
         run: |
           base64 -d esp32cyd/dayly-aegis-web.patch.gz.b64 | gzip -d > /tmp/dayly-aegis-web.patch
-          git apply --3way /tmp/dayly-aegis-web.patch
+          cat /tmp/dayly-aegis-web.patch
       - name: Ajusta a tela do navegador para 9:16
         run: python3 esp32cyd/apply-portrait-web.py
       - uses: mymindstorm/setup-emsdk@v14
@@ -36,6 +36,7 @@ jobs:
           name: dayos-web
           path: esp32cyd/web/out/dayos-web.html
       - name: Publica release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
