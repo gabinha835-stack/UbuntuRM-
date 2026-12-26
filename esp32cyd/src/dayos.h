@@ -59,7 +59,7 @@ int netRssi();
 bool clockNow(int &h, int &m, int &s, int &wday, int &mday, int &mon);   // true se a hora é de verdade (NTP)
 
 // ---------------------------------------------------------------- UI
-enum AppId { APP_CLOCK = 0, APP_CALC, APP_LIGHT, APP_DRAW, APP_BUBBLES, APP_SENSOR, APP_INFO, APP_SETTINGS, APP_BROWSER, APP_COUNT };
+enum AppId { APP_CLOCK = 0, APP_CALC, APP_LIGHT, APP_DRAW, APP_BUBBLES, APP_SENSOR, APP_INFO, APP_SETTINGS, APP_BROWSER, APP_AEGIS, APP_COUNT };
 extern const char *APP_NAMES[APP_COUNT];
 
 void uiInit();
