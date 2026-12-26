@@ -69,8 +69,8 @@ static lv_obj_t *buildVidro() {
     lv_obj_add_flag(p2, LV_OBJ_FLAG_SNAPPABLE);
     for (int i = 0; i < APP_COUNT; i++) {
         int cx = 40 + (i % 4) * 80, row = i / 4;
-        appIcon(p2, i, cx - 20, 6 + row * 68, 40);
-        labelC(p2, APP_NAMES[i], &font_pt_14, lv_color_white(), cx, 48 + row * 68, 80);
+        appIcon(p2, i, cx - 16, 2 + row * 43, 32);
+        labelC(p2, APP_NAMES[i], &font_pt_14, lv_color_white(), cx, 34 + row * 43, 80);
     }
 
     vr.dot1 = box(scr, 150, 158, 6, 6);
@@ -519,8 +519,8 @@ static void openDrawer(lv_event_t *) {
     lv_obj_set_style_border_color(lens, C(0xD8DCF5), 0);
     for (int i = 0; i < APP_COUNT; i++) {
         int cx = 40 + (i % 4) * 80, row = i / 4;
-        appIcon(d, i, cx - 22, 54 + row * 76, 44);
-        labelC(d, APP_NAMES[i], &font_pt_14, lv_color_white(), cx, 100 + row * 76, 80);
+        appIcon(d, i, cx - 18, 48 + row * 62, 36);
+        labelC(d, APP_NAMES[i], &font_pt_14, lv_color_white(), cx, 85 + row * 62, 80);
     }
     slideIn(d, 40, 0);
 }
