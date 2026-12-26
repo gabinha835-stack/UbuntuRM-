@@ -464,10 +464,176 @@ static lv_obj_t *buildTsundere() {
     return scr;
 }
 
+// =================================================================== 4) ONE UI (estilo One UI 9)
+struct OneRefs { lv_obj_t *time, *date, *arc, *arcVal; };
+static OneRefs oc;
+
+static void oneTick(lv_timer_t *) {
+    int h, m, s, wd, md, mo;
+    bool real = clockNow(h, m, s, wd, md, mo);
+    char b[40];
+    snprintf(b, sizeof b, "%d:%02d", h, m);
+    lv_label_set_text(oc.time, b);
+    snprintf(b, sizeof b, "%s, %d de %s%s", WD[wd], md, MON[mo], real ? "" : " *");
+    lv_label_set_text(oc.date, b);
+    int p = lightPercent();
+    lv_arc_set_value(oc.arc, p);
+    snprintf(b, sizeof b, "%d%%", p);
+    lv_label_set_text(oc.arcVal, b);
+}
+
+static void slideY(void *o, int32_t v) { lv_obj_set_y((lv_obj_t *)o, v); }
+static void slideIn(lv_obj_t *o, int from, int to) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, slideY);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_time(&a, 220);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+}
+
+static lv_obj_t *scrim(lv_event_cb_t closeCb) {
+    lv_obj_t *s = box(lv_layer_top(), 0, 0, 320, 240);
+    lv_obj_set_style_bg_color(s, C(0x0A0D18), 0);
+    lv_obj_set_style_bg_opa(s, 215, 0);
+    lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s, closeCb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(s, closeCb, LV_EVENT_GESTURE, NULL);
+    return s;
+}
+static void closeOverlay(lv_event_t *e) {
+    if (lv_event_get_code(e) == LV_EVENT_GESTURE && lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_BOTTOM) return;
+    uiCloseOverlays();
+}
+
+// ---- gaveta de apps (Finder)
+static void openDrawer(lv_event_t *) {
+    lv_obj_t *d = scrim(closeOverlay);
+    lv_obj_t *pill = glassPanel(d, 20, 10, 280, 30, 15, false);
+    label(pill, "Finder", &font_pt_14, C(0xD8DCF5), 38, 5);
+    lv_obj_t *lens = box(pill, 14, 8, 12, 12);
+    lv_obj_set_style_radius(lens, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(lens, 2, 0);
+    lv_obj_set_style_border_color(lens, C(0xD8DCF5), 0);
+    for (int i = 0; i < APP_COUNT; i++) {
+        int cx = 40 + (i % 4) * 80, row = i / 4;
+        appIcon(d, i, cx - 22, 54 + row * 76, 44);
+        labelC(d, APP_NAMES[i], &font_pt_14, lv_color_white(), cx, 100 + row * 76, 80);
+    }
+    slideIn(d, 40, 0);
+}
+
+// ---- painel rápido
+static lv_obj_t *qWifi, *qAuto, *qInv;
+static void qBright(lv_event_t *e) {
+    S.bright = (uint8_t)lv_slider_get_value(lv_event_get_target(e));
+    setBacklight(S.bright);
+}
+static void qSave(lv_event_t *) { storeSave(); }
+static void qTile(lv_obj_t *t, bool on) {
+    lv_obj_set_style_bg_color(t, on ? C(0x3E91FF) : lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(t, on ? 255 : 45, 0);
+}
+static void qToggle(lv_event_t *e) {
+    int k = (int)(intptr_t)lv_event_get_user_data(e);
+    if (k == 0) { uiCloseOverlays(); uiOpenWifi(); return; }
+    if (k == 1) { S.autoBright = !S.autoBright; if (!S.autoBright) setBacklight(S.bright); qTile(qAuto, S.autoBright); }
+    if (k == 2) { S.invert = !S.invert; applyDisplaySettings(); lv_obj_invalidate(lv_scr_act()); qTile(qInv, S.invert); }
+    if (k == 3) { uiOpenApp(APP_LIGHT); return; }
+    storeSave();
+}
+static lv_obj_t *tile(lv_obj_t *p, int x, const char *t, int k, bool on) {
+    lv_obj_t *b = box(p, x, 62, 66, 52);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(b, 18, 0);
+    qTile(b, on);
+    labelC(b, t, &font_pt_14, lv_color_white(), 33, 17, 66);
+    lv_obj_add_event_cb(b, qToggle, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+    return b;
+}
+static void openPanel(lv_event_t *) {
+    lv_obj_t *d = scrim(closeOverlay);
+    lv_obj_t *p = glassPanel(d, 10, 6, 300, 130, 28, false);
+    int h, m, s, wd, md, mo;
+    clockNow(h, m, s, wd, md, mo);
+    char b[40];
+    snprintf(b, sizeof b, "%d:%02d  %s, %d %s", h, m, WD[wd], md, MON[mo]);
+    label(p, b, &font_pt_14, lv_color_white(), 16, 8);
+    qWifi = tile(p, 12, "Wi-Fi", 0, netConnected());
+    qAuto = tile(p, 80, "Auto", 1, S.autoBright);
+    qInv = tile(p, 148, "Inverter", 2, S.invert);
+    tile(p, 216, "Luz RGB", 3, false);
+    lv_obj_t *sl = lv_slider_create(p);
+    styleSlider(sl, 0xFFFFFF);
+    lv_obj_set_pos(sl, 18, 128 - 6 - 4);
+    lv_obj_set_size(sl, 264, 10);
+    lv_slider_set_range(sl, 5, 100);
+    lv_slider_set_value(sl, S.bright, LV_ANIM_OFF);
+    lv_obj_add_event_cb(sl, qBright, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sl, qSave, LV_EVENT_RELEASED, NULL);
+    slideIn(d, -60, 0);
+}
+
+static void oneGesture(lv_event_t *) {
+    lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_get_act());
+    if (dir == LV_DIR_BOTTOM) openPanel(NULL);
+    else if (dir == LV_DIR_TOP) openDrawer(NULL);
+}
+
+static lv_obj_t *buildOneUI() {
+    lv_obj_t *scr = newScreen();
+    uiWallpaper(scr);
+    statusBar(scr, false);
+    lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(scr, oneGesture, LV_EVENT_GESTURE, NULL);
+
+    // relógio grande sem moldura, como no One UI
+    oc.time = label(scr, "9:41", &font_big_64, lv_color_white(), 14, 18);
+    oc.date = label(scr, "", &font_pt_14, C(0xEEF0FF), 18, 88);
+    // anel de luz ambiente
+    lv_obj_t *ring = glassPanel(scr, 232, 28, 78, 78, 28);
+    oc.arc = lv_arc_create(ring);
+    lv_obj_remove_style_all(oc.arc);
+    lv_obj_clear_flag(oc.arc, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_set_size(oc.arc, 60, 60);
+    lv_obj_set_pos(oc.arc, 8, 8);
+    lv_arc_set_rotation(oc.arc, 270);
+    lv_arc_set_bg_angles(oc.arc, 0, 360);
+    lv_arc_set_range(oc.arc, 0, 100);
+    lv_obj_set_style_arc_width(oc.arc, 6, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(oc.arc, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(oc.arc, 70, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(oc.arc, 6, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(oc.arc, C(0xFFD60A), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(oc.arc, true, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(oc.arc, LV_OPA_TRANSP, LV_PART_KNOB);
+    oc.arcVal = labelC(ring, "0%", &font_pt_14, lv_color_white(), 39, 30, 60);
+
+    // Finder (busca) e dock
+    lv_obj_t *fin = glassPanel(scr, 16, 124, 288, 34, 17, false);
+    lv_obj_add_flag(fin, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(fin, openDrawer, LV_EVENT_CLICKED, NULL);
+    label(fin, "Finder", &font_pt_14, C(0xE3E6FA), 40, 8);
+    lv_obj_t *lens = box(fin, 16, 10, 13, 13);
+    lv_obj_set_style_radius(lens, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(lens, 2, 0);
+    lv_obj_set_style_border_color(lens, C(0xE3E6FA), 0);
+    lv_obj_t *dock = glassPanel(scr, 20, 166, 280, 46, 23);
+    static const int dockApps[4] = {APP_CLOCK, APP_LIGHT, APP_SENSOR, APP_SETTINGS};
+    for (int i = 0; i < 4; i++) appIcon(dock, dockApps[i], 18 + i * 66, 5, 36);
+    oneTick(NULL);
+    uiTimer(scr, oneTick, 1000, NULL);
+    homePill(scr, false);
+    return scr;
+}
+
 lv_obj_t *buildHome() {
     switch (S.launcher) {
     case 1: return buildCartoes();
     case 2: return buildTsundere();
+    case 3: return buildOneUI();
     default: return buildVidro();
     }
 }

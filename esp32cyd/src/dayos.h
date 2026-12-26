@@ -26,6 +26,7 @@ struct Settings {
     bool flip = false;         // girar 180 graus
     String ssid, pass;
     int bubbleBest = 0;
+    bool setupDone = false;    // assistente de configuração inicial (launcher One UI) já feito
     bool autoBright = false;   // brilho automático pelo sensor de luz
     bool ldrInv = true;        // leitura do LDR: valor alto = escuro
     // calibração do toque
@@ -94,6 +95,12 @@ lv_obj_t *appScreen(const char *title);          // tela de app: papel de parede
 
 // launchers (launchers.cpp)
 lv_obj_t *buildHome();
+lv_obj_t *buildWizard(int step);                 // wizard.cpp: configuração inicial estilo One UI
+extern bool wizActive;
+extern int wizStep;
+void uiShow(lv_obj_t *scr);                      // troca de tela (apaga a anterior)
+void uiCloseOverlays();
+void uiOpenWifi();                               // settings.cpp
 
 // apps (apps.cpp / settings.cpp)
 lv_obj_t *buildApp(int app);

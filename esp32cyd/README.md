@@ -9,6 +9,8 @@ Interface inspirada no iOS 27 (vidro / Liquid Glass) para a placa de 2,8" 240x32
 - **Cartões**: carrossel de cartões grandes.
 - **Tsundere**: a Mei-chan (personagem original) reage ao toque, fala e pisca. Toque na cabeça dela; 3 toques rápidos e ela explode.
 
+- **One UI**: estilo One UI 9: relógio grande, anel de luz, Finder (busca) e dock de vidro. Deslize de cima pra baixo (painel rápido com brilho e atalhos) ou de baixo pra cima (gaveta de apps). Na primeira vez abre uma configuração inicial: Olá, Wi-Fi (real), conta Google e impressão digital (**só visuais**: nada é pedido nem salvo e a placa não tem leitor). Dá pra refazer em Ajustes.
+
 ## Apps
 Relógio + cronômetro, calculadora, luz RGB (LED da placa e lâmpada na tela), desenho, bolhas (jogo), sensor de luz (com brilho automático), sobre, ajustes (transparência do vidro, brilho, papel de parede, inverter cores, girar tela, calibrar toque, Wi-Fi com teclado).
 

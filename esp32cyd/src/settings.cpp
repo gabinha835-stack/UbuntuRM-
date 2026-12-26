@@ -1,13 +1,15 @@
 // Ajustes: launcher, vidro, brilho, papel de parede, cores, rotação, toque e Wi-Fi.
 #include "dayos.h"
 
-static lv_obj_t *lchip[3], *wchip[4], *wifiLbl, *wallRow;
+static lv_obj_t *lchip[4], *wchip[4], *wifiLbl, *wallRow;
 
 static void saveEvt(lv_event_t *) { storeSave(); }
 
 static void launcherEvt(lv_event_t *e) {
     S.launcher = (uint8_t)(intptr_t)lv_event_get_user_data(e);
-    for (int i = 0; i < 3; i++) chipSet(lchip[i], i == S.launcher);
+    for (int i = 0; i < 4; i++) chipSet(lchip[i], i == S.launcher);
+    storeSave();
+    if (S.launcher == 3 && !S.setupDone) { wizActive = true; wizStep = 0; uiShow(buildWizard(0)); return; }
     if (wallRow) { if (uiPink()) lv_obj_add_flag(wallRow, LV_OBJ_FLAG_HIDDEN); else lv_obj_clear_flag(wallRow, LV_OBJ_FLAG_HIDDEN); }
     uiRestyleGlass();
     storeSave();
@@ -47,7 +49,9 @@ static void calibEvt(lv_event_t *) {
 static lv_obj_t *taSsid, *taPass, *kb, *wifiStat;
 
 static void taFocus(lv_event_t *e) { lv_keyboard_set_textarea(kb, lv_event_get_target(e)); }
-static void wifiBack(lv_event_t *) { uiOpenApp(APP_SETTINGS); }
+static void wifiBack(lv_event_t *) {
+    if (wizActive) uiShow(buildWizard(wizStep)); else uiOpenApp(APP_SETTINGS);
+}
 static void wifiGo(lv_event_t *) {
     S.ssid = lv_textarea_get_text(taSsid);
     S.pass = lv_textarea_get_text(taPass);
@@ -113,10 +117,9 @@ static lv_obj_t *buildWifi() {
     uiTimer(scr, wifiTick, 1000, NULL);
     return scr;
 }
-static void wifiOpen(lv_event_t *) {
-    lv_obj_t *s = buildWifi();
-    lv_scr_load(s);   // sem animação: o teclado já usa bastante memória
-}
+void uiOpenWifi() { uiShow(buildWifi()); }
+static void wifiOpen(lv_event_t *) { uiOpenWifi(); }
+static void redoSetup(lv_event_t *) { S.setupDone = false; S.launcher = 3; storeSave(); wizActive = true; wizStep = 0; uiShow(buildWizard(0)); }
 
 // ---------------------------------------------------------------- tela principal
 static lv_obj_t *row(lv_obj_t *p, int y, int h) { return glassPanel(p, 10, y, 300, h, 16, false); }
@@ -133,9 +136,9 @@ lv_obj_t *buildSettings() {
 
     lv_obj_t *r = row(list, y, 58);
     label(r, "Launcher", &font_pt_14, lv_color_white(), 12, 5);
-    static const char *ln[3] = {"Vidro", "Cartões", "Tsundere"};
-    for (int i = 0; i < 3; i++) {
-        lchip[i] = chip(r, ln[i], 10 + i * 96, 26, 92, 26, launcherEvt, (void *)(intptr_t)i);
+    static const char *ln[4] = {"Vidro", "Cartões", "Tsundere", "One UI"};
+    for (int i = 0; i < 4; i++) {
+        lchip[i] = chip(r, ln[i], 6 + i * 73, 26, 70, 26, launcherEvt, (void *)(intptr_t)i);
         chipSet(lchip[i], i == S.launcher);
     }
     y += 64;
@@ -201,6 +204,11 @@ lv_obj_t *buildSettings() {
     r = row(list, y, 38);
     label(r, "Toque da tela", &font_pt_14, lv_color_white(), 12, 9);
     chip(r, "Calibrar", 196, 5, 94, 28, calibEvt, NULL);
+    y += 44;
+
+    r = row(list, y, 38);
+    label(r, "Configuração inicial", &font_pt_14, lv_color_white(), 12, 9);
+    chip(r, "Refazer", 196, 5, 94, 28, redoSetup, NULL);
     y += 44;
 
     r = row(list, y, 56);

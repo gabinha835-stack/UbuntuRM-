@@ -15,6 +15,7 @@ void storeLoad() {
     S.ssid = pr.getString("ssid", "");
     S.pass = pr.getString("pass", "");
     S.bubbleBest = pr.getInt("bbest", 0);
+    S.setupDone = pr.getBool("setup", false);
     S.autoBright = pr.getBool("abright", false);
     S.ldrInv = pr.getBool("ldrinv", true);
     S.touchCal = pr.getBool("tcal", false);
@@ -22,7 +23,7 @@ void storeLoad() {
     S.xa = pr.getFloat("txa", 0); S.xk = pr.getFloat("txk", 0);
     S.ya = pr.getFloat("tya", 0); S.yk = pr.getFloat("tyk", 0);
     pr.end();
-    if (S.launcher > 2) S.launcher = 0;
+    if (S.launcher > 3) S.launcher = 0;
     if (S.wall > 3) S.wall = 0;
     if (S.bright < 5) S.bright = 5;
 }
@@ -38,6 +39,7 @@ void storeSave() {
     pr.putString("ssid", S.ssid);
     pr.putString("pass", S.pass);
     pr.putInt("bbest", S.bubbleBest);
+    pr.putBool("setup", S.setupDone);
     pr.putBool("abright", S.autoBright);
     pr.putBool("ldrinv", S.ldrInv);
     pr.putBool("tcal", S.touchCal);

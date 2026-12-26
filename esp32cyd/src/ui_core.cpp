@@ -350,11 +350,22 @@ static void swapTo(lv_obj_t *n) {
     }
 }
 
-void uiInit() { lv_scr_load(buildHome()); }
+void uiShow(lv_obj_t *scr) { swapTo(scr); }
 
-void uiGoHome() { swapTo(buildHome()); }
+void uiCloseOverlays() {
+    lv_obj_t *top = lv_layer_top();
+    for (int i = (int)lv_obj_get_child_cnt(top) - 1; i >= 0; i--) lv_obj_del_async(lv_obj_get_child(top, i));
+}
+
+void uiInit() {
+    if (S.launcher == 3 && !S.setupDone) { wizActive = true; wizStep = 0; lv_scr_load(buildWizard(0)); }
+    else lv_scr_load(buildHome());
+}
+
+void uiGoHome() { uiCloseOverlays(); swapTo(buildHome()); }
 
 void uiOpenApp(int app) {
+    uiCloseOverlays();
     lv_obj_t *scr = buildApp(app);
     homePill(scr, false);
     swapTo(scr);
