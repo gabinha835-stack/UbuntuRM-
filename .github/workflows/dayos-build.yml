@@ -40,12 +40,9 @@ jobs:
               0x1000 $d/bootloader.bin 0x8000 $d/partitions.bin 0xe000 $BOOTAPP 0x10000 $d/firmware.bin
           done
           ls -l out
-      - name: Publica release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=dayos-latest
-          gh release delete $tag --cleanup-tag -y || true
-          gh release create $tag esp32cyd/out/*.bin --prerelease --target ${{ github.sha }} \
-            --title "DayOS (build ${{ github.run_number }})" \
-            --notes "Firmware DayOS para ESP32-2432S028R. Grave o .bin em 0x0. Veja esp32cyd/README.md. Não testado em placa real."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dayos-firmware
+          path: esp32cyd/out/*.bin
+          if-no-files-found: error
+          retention-days: 14
