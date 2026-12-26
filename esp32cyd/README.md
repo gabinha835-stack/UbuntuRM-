@@ -29,5 +29,8 @@ No primeiro boot ele pede a calibração do toque (3 cruzes). Dá para refazer e
 - A hora só é real com Wi-Fi (NTP, horário de Brasília). Sem Wi-Fi o relógio é de enfeite.
 - Sensor de luz: não sei a polaridade na sua placa; use o botão "Inverter" se estiver ao contrário.
 
+## GitHub Actions
+O workflow `dayos-build.yml` compila automaticamente as variantes `cyd_ili9341` e `cyd_st7789` quando há alterações em `esp32cyd/` na branch `joyconxr`. Os firmwares são publicados na release `dayos-latest`.
+
 ## Créditos
 LVGL (MIT), TFT_eSPI, XPT2046_Touchscreen (MIT), fonte Montserrat (SIL OFL). Personagem e ícones: originais deste projeto.
