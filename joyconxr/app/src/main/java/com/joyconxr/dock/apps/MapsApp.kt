@@ -105,7 +105,7 @@ class MapsApp(private val ctl: MapController) :
             c.drawRoundRect(rr(x - 4f, y - 4f, x + 54f, y + 54f), 10f, 10f, p)
             p.style = Paint.Style.FILL
             p.textSize = 21f; p.color = 0xFF94A3B8.toInt()
-            c.drawText("Feche o dock para construir: ZR/R/A (ou toque) coloca, ZL/L apaga. ${map.blocks.size}/${com.joyconxr.world.MapData.MAX_BLOCKS} blocos.", 40f, 560f, p)
+            c.drawText("Feche o dock para construir: ZR/R/A (ou toque) coloca, ZL/L apaga. ${map!!.blocks.size}/${com.joyconxr.world.MapData.MAX_BLOCKS} blocos.", 40f, 560f, p)
             if (ed.message.isNotEmpty()) { p.color = 0xFF4ADE80.toInt(); c.drawText(ed.message, 540f, 98f, p) }
         } else {
             p.textSize = 22f
