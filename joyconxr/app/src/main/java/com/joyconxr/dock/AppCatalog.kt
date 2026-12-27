@@ -34,6 +34,7 @@ class AppCatalog(
         AppMeta("online", "Realidade mista online com avatares.", "Social", true),
         AppMeta("vrchat", "Mundo VR com espelho e sala.", "Social", true),
         AppMeta("body", "Rastreio de corpo inteiro com a câmera de outro celular (Dayly Body).", "Controles", true),
+        AppMeta("maps", "Crie mapas para o VR Chat (modelos ou blocos) e compartilhe com a sala.", "Social", true),
         AppMeta("avatars", "Seus avatares .vrm para o espelho do VR Chat.", "Social", true),
         AppMeta("saber", "Beat Saber com sabres no lugar dos controles.", "Jogos", true),
         AppMeta("pong", "Pong.", "Jogos", true),

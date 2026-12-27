@@ -176,6 +176,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var frameCount = 0
     private var previewMat: Mat? = null
     private val onlineSession = OnlineSession()
+    private val mapCtl: com.joyconxr.world.MapController by lazy {
+        com.joyconxr.world.MapController(
+            com.joyconxr.world.MapStore(java.io.File(filesDir, "maps")), renderer, onlineSession, { m -> toast(m) },
+            { cur, done -> runOnUiThread {
+                val et = android.widget.EditText(this).apply { setText(cur); setSingleLine(true); filters = arrayOf(android.text.InputFilter.LengthFilter(24)) }
+                AlertDialog.Builder(this).setTitle("Nome do mapa").setView(et)
+                    .setPositiveButton("OK") { _, _ -> val n = et.text.toString().trim(); if (n.isNotEmpty()) done(n) }
+                    .setNegativeButton("Cancelar", null).show()
+            } })
+    }
     private lateinit var friends: FriendsManager
     private var touchPad: TouchControls? = null
     private var fullscreen = false
@@ -396,8 +406,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     { startOnline(true) }, { stopOnline() },
                     { saveOnlineCfg() }, { showNameDialog() },
                     { toggleSolo() }, { renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE },
-                    camControls, { renderer.recOn }, { renderer.recMs }, { toggleRecording() }
+                    camControls, { renderer.recOn }, { renderer.recMs }, { toggleRecording() },
+                    com.joyconxr.dock.apps.MapsApp(mapCtl)
                 ),
+                com.joyconxr.dock.apps.MapsApp(mapCtl),
                 ColorsApp({ side -> calib.presetIdx[side] }, { side, idx -> applyPreset(side, idx) }),
                 browserApp,
                 PaintApp(),
@@ -444,7 +456,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 { startOnline(true) }, { stopOnline() },
                 { saveOnlineCfg() }, { showNameDialog() },
                 { toggleSolo() }, { renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE },
-                camControls, { renderer.recOn }, { renderer.recMs }, { toggleRecording() }
+                camControls, { renderer.recOn }, { renderer.recMs }, { toggleRecording() },
+                com.joyconxr.dock.apps.MapsApp(mapCtl)
             ), ui)
         wc.start()
         worldComputer = wc
@@ -1759,6 +1772,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     /** Mundo VR sem sala: explora sozinho (e se vê no espelho). */
     private fun toggleSolo() {
         if (renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE) {
+            mapCtl.exit()
             renderer.worldMode = false
             setBackground(prefs.getInt("bgMode", 1), persist = false)
             return
@@ -1772,6 +1786,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun stopOnline() {
+        mapCtl.exit()
         onlineSession.stop()
         renderer.worldMode = false
         renderer.online = null

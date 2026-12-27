@@ -169,8 +169,9 @@ class VRRenderer : GLSurfaceView.Renderer {
         val th = Math.toRadians(rigYaw.toDouble())
         val c = Math.cos(th).toFloat(); val sn = Math.sin(th).toFloat()
         val speed = 2.2f * dt
-        rigX = (rigX + (lx * c + lz * sn) * speed).coerceIn(-18f, 18f)
-        rigZ = (rigZ + (-lx * sn + lz * c) * speed).coerceIn(-18f, 18f)
+        val lim = if (activeMap != null) 100f else 18f
+        rigX = (rigX + (lx * c + lz * sn) * speed).coerceIn(-lim, lim)
+        rigZ = (rigZ + (-lx * sn + lz * c) * speed).coerceIn(-lim, lim)
     }
 
     /** Meu avatar, usado pelo espelho (configuração de cor/forma/nome). */
@@ -201,7 +202,109 @@ class VRRenderer : GLSurfaceView.Renderer {
         gl.box(w, model, 3.2f, 2.4f, 0.004f, 0.55f, 0.75f, 1f, 0.10f)
     }
 
+    // ---- mapas criados pelo usuário (visuais, sem colisão)
+    @Volatile var activeMap: com.joyconxr.world.MapData? = null
+    @Volatile var mapEditor: com.joyconxr.world.MapEditor? = null
+    private val mapGhost = FloatArray(6)      // cx, cy(relativo ao chão), cz, sx, sy, sz
+    private var mapGhostOn = false
+    private var mapPrevPlace = false
+    private var mapPrevRemove = false
+    private val mapInv = FloatArray(16)
+    private val mapRo = FloatArray(4)
+    private val mapRd = FloatArray(4)
+    private val mapRw = FloatArray(4)
+    private val mapDw = FloatArray(4)
+
+    private fun drawMap(w: FloatArray, m: com.joyconxr.world.MapData) {
+        val pal = com.joyconxr.world.MapPalette
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, 0f, FLOOR_Y - 0.06f, 0f)
+        gl.box(w, model, 240f, 0.1f, 240f, pal.r(m.floorColor) * 0.6f, pal.g(m.floorColor) * 0.6f, pal.b(m.floorColor) * 0.6f, 1f)
+        gl.lines(w, identity, worldGrid, worldGrid.size, 0.16f, 0.30f, 0.42f, 1f, 1f)
+        for (b in m.blocks) {
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, b.x, FLOOR_Y + b.y, b.z)
+            gl.box(w, model, b.sx, b.sy, b.sz, pal.r(b.color), pal.g(b.color), pal.b(b.color), 1f)
+        }
+        val ed = mapEditor
+        if (ed != null && ed.active && mapGhostOn) {
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, mapGhost[0], FLOOR_Y + mapGhost[1], mapGhost[2])
+            gl.box(w, model, mapGhost[3] + 0.01f, mapGhost[4] + 0.01f, mapGhost[5] + 0.01f, pal.r(ed.color), pal.g(ed.color), pal.b(ed.color), 0.45f)
+        }
+    }
+
+    /** Editor: raio da mão no mundo → coloca (ZR/R/A ou toque) ou apaga (ZL/L) blocos. Só com o dock fechado. */
+    private fun updateMapEditor(poses: Pair<HandPose, HandPose>?) {
+        mapGhostOn = false
+        val m = activeMap; val ed = mapEditor
+        if (m == null || ed == null || !ed.active || !worldMode || dock?.visible == true || poses == null || !dockR.hasRayNow()) {
+            mapPrevPlace = false; mapPrevRemove = false
+            return
+        }
+        dockR.extBlock = true
+        // raio no mundo = inversa da matriz do mundo aplicada ao raio local
+        worldMatrixInto(mapInv); Matrix.invertM(mapInv, 0, mapInv, 0)
+        dockR.rayInto(mapRo, mapRd)
+        mapRo[3] = 1f; mapRd[3] = 0f
+        Matrix.multiplyMV(mapRw, 0, mapInv, 0, mapRo, 0)
+        Matrix.multiplyMV(mapDw, 0, mapInv, 0, mapRd, 0)
+        val ox = mapRw[0]; val oy = mapRw[1] - FLOOR_Y; val oz = mapRw[2]
+        val dx = mapDw[0]; val dy = mapDw[1]; val dz = mapDw[2]
+        var bestT = 40f; var bestBlock: com.joyconxr.world.MapBlock? = null; var bestAxis = 1; var bestSign = 1f; var onGround = false
+        if (dy < -1e-4f) { val t = -oy / dy; if (t in 0.05f..bestT) { bestT = t; onGround = true } }
+        for (b in m.blocks) {
+            var t0 = 0.05f; var t1 = bestT; var axis = -1; var sign = 1f
+            val o = floatArrayOf(ox, oy, oz); val dd = floatArrayOf(dx, dy, dz)
+            val c = floatArrayOf(b.x, b.y, b.z); val h = floatArrayOf(b.sx / 2, b.sy / 2, b.sz / 2)
+            var ok = true
+            for (a in 0..2) {
+                if (Math.abs(dd[a]) < 1e-6f) { if (Math.abs(o[a] - c[a]) > h[a]) { ok = false; break } }
+                else {
+                    var ta = (c[a] - h[a] - o[a]) / dd[a]; var tb = (c[a] + h[a] - o[a]) / dd[a]
+                    var sg = -1f
+                    if (ta > tb) { val tmp = ta; ta = tb; tb = tmp; sg = 1f }
+                    if (ta > t0) { t0 = ta; axis = a; sign = sg }
+                    if (tb < t1) t1 = tb
+                    if (t0 > t1) { ok = false; break }
+                }
+            }
+            if (ok && axis >= 0 && t0 < bestT) { bestT = t0; bestBlock = b; bestAxis = axis; bestSign = sign; onGround = false }
+        }
+        val hx = ox + dx * bestT; val hy = oy + dy * bestT; val hz = oz + dz * bestT
+        val hitSomething = (bestBlock != null || onGround) && bestT < 40f
+        val bd = poses.second.buttons.pressed(JoyConButtons.ZR or JoyConButtons.R or JoyConButtons.A) || tapDown
+        val rm = poses.first.buttons.pressed(JoyConButtons.ZL or JoyConButtons.L)
+        if (hitSomething) {
+            val g = ed.grid()
+            val sx = ed.size(0); val sy = ed.size(1); val sz = ed.size(2)
+            fun snap(v: Float) = Math.round(v / g) * g
+            var cx = snap(hx); var cy: Float; var cz = snap(hz)
+            val bb = bestBlock
+            if (bb != null) {
+                cx = if (bestAxis == 0) bb.x + bestSign * (bb.sx / 2 + sx / 2) else snap(hx)
+                cz = if (bestAxis == 2) bb.z + bestSign * (bb.sz / 2 + sz / 2) else snap(hz)
+                cy = if (bestAxis == 1) bb.y + bestSign * (bb.sy / 2 + sy / 2) else Math.max(sy / 2, snap(hy - sy / 2) + sy / 2)
+            } else cy = sy / 2
+            cx = cx.coerceIn(-100f, 100f); cz = cz.coerceIn(-100f, 100f); cy = cy.coerceIn(sy / 2, 100f)
+            mapGhost[0] = cx; mapGhost[1] = cy; mapGhost[2] = cz; mapGhost[3] = sx; mapGhost[4] = sy; mapGhost[5] = sz
+            mapGhostOn = true
+            dockR.extRayLen = bestT
+            if (bd && !mapPrevPlace) {
+                if (m.blocks.size < com.joyconxr.world.MapData.MAX_BLOCKS) {
+                    val nb = com.joyconxr.world.MapBlock(cx, cy, cz, sx, sy, sz, ed.color)
+                    m.blocks.add(nb); ed.undo.add(nb); if (ed.undo.size > 200) ed.undo.removeAt(0)
+                    ed.message = ""
+                } else ed.message = "Limite de ${com.joyconxr.world.MapData.MAX_BLOCKS} blocos."
+            }
+            if (rm && !mapPrevRemove && bb != null) { m.blocks.remove(bb); ed.undo.remove(bb) }
+        }
+        mapPrevPlace = bd; mapPrevRemove = rm
+    }
+
     private fun drawWorldProps(w: FloatArray, refl: Boolean = false) {
+        val am = activeMap
+        if (am != null) { if (!refl) drawMap(w, am); return }
         if (!refl) {
         // chão e grade
         Matrix.setIdentityM(model, 0)
@@ -304,9 +407,10 @@ class VRRenderer : GLSurfaceView.Renderer {
 
     private fun updateComputer() {
         val c = computer ?: return
-        c.enabled = worldMode
+        c.enabled = worldMode && activeMap == null
         dockR.extBlock = false; dockR.extRayLen = 0f
         compHit = false
+        if (activeMap != null) { if (compDown) { c.postPointer(compLastPx, compLastPy, com.joyconxr.dock.PanelApp.UP); compDown = false }; return }
         if (!worldMode) { if (compDown) { c.postPointer(compLastPx, compLastPy, com.joyconxr.dock.PanelApp.UP); compDown = false }; return }
         // a tela gira devagar para ficar de frente para você
         val want = Math.toDegrees(Math.atan2((rigX - COMP_X).toDouble(), (rigZ - COMP_Z).toDouble())).toFloat()
@@ -483,6 +587,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         passActive = showPass && passTex != 0
 
         updateComputer()
+        updateMapEditor(poses)
         updateCamera(head,
             poses?.first?.buttons?.pressed(JoyConButtons.ZL or JoyConButtons.L) == true,
             poses?.second?.buttons?.pressed(JoyConButtons.ZR or JoyConButtons.R) == true)
@@ -876,7 +981,7 @@ class VRRenderer : GLSurfaceView.Renderer {
             Matrix.multiplyMM(vpW, 0, vp, 0, worldM, 0)
             drawWorldProps(vpW)
             // espelho: reflete a cena pelo plano z = MIRROR_Z (só vale vendo pela frente)
-            mirrorOn = rigZ > MIRROR_Z + 0.2f
+            mirrorOn = activeMap == null && rigZ > MIRROR_Z + 0.2f
             if (mirrorOn) {
                 Matrix.setIdentityM(reflM, 0)
                 Matrix.translateM(reflM, 0, 0f, 0f, 2f * MIRROR_Z)

@@ -22,11 +22,14 @@ class OnlineApp(
     private val cam: CameraControls? = null,
     private val isRecording: () -> Boolean = { false },
     private val elapsedMs: () -> Long = { 0L },
-    private val onRecord: () -> Unit = {}
+    private val onRecord: () -> Unit = {},
+    private val maps: MapsApp? = null
 ) : PanelApp(
     if (world) "vrchat" else "online", if (world) "VR Chat" else "Online",
     if (world) 0xFF7C3AED.toInt() else 0xFF06B6D4.toInt(), if (world) "V" else "O"
 ) {
+
+    init { maps?.onClose = { mapsPage = false } }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
@@ -38,7 +41,9 @@ class OnlineApp(
         RectF(40f, 302f, 520f, 372f), RectF(540f, 302f, 980f, 372f),
         RectF(40f, 410f, 520f, 480f)
     )
-    private val camOpenRect = RectF(580f, 462f, 970f, 528f)
+    private val camOpenRect = RectF(580f, 462f, 770f, 528f)
+    private val mapsOpenRect = RectF(780f, 462f, 970f, 528f)
+    private var mapsPage = false
 
     // ids de botão: 0-9 dígitos, 10 apagar, 11 sala nova, 20 conectar, 21 cor, 22 forma, 23 câmera, 24 nome
     private fun keyRect(i: Int, out: RectF) {
@@ -57,8 +62,10 @@ class OnlineApp(
     private val btnIds get() = intArrayOf(20, 21, 22, 23, 24)
 
     private fun hit(x: Float, y: Float): Int {
+        if (mapsPage) return -1
         if (camPage) { for ((i, rr) in camRects.withIndex()) if (rr.contains(x, y)) return 30 + i; return -1 }
         if (world && cam != null && camOpenRect.contains(x, y)) return 25
+        if (world && maps != null && mapsOpenRect.contains(x, y)) return 26
         for (i in 0..11) { keyRect(i, r); if (r.contains(x, y)) return i }
         for (b in btnIds) { btnRect(b, r); if (r.contains(x, y)) return b }
         return -1
@@ -104,6 +111,7 @@ class OnlineApp(
     }
 
     override fun render(c: Canvas, w: Int, h: Int, dtMs: Long) {
+        if (mapsPage && maps != null) { maps.render(c, w, h, dtMs); return }
         if (camPage && cam != null) { renderCamPage(c); return }
         c.drawColor(0xFF0B1020.toInt())
         p.textAlign = Paint.Align.LEFT
@@ -143,7 +151,15 @@ class OnlineApp(
             c.drawRoundRect(camOpenRect, 16f, 16f, p)
             if (hover == 25) { p.color = 0x33FFFFFF; c.drawRoundRect(camOpenRect, 16f, 16f, p) }
             p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 28f; p.textAlign = Paint.Align.CENTER
-            c.drawText("CÂMERA / GRAVAR", camOpenRect.centerX(), camOpenRect.centerY() + 10f, p)
+            c.drawText("CÂMERA", camOpenRect.centerX(), camOpenRect.centerY() + 10f, p)
+            p.isFakeBoldText = false
+        }
+        if (world && maps != null) {
+            p.color = 0xFF14B8A6.toInt()
+            c.drawRoundRect(mapsOpenRect, 16f, 16f, p)
+            if (hover == 26) { p.color = 0x33FFFFFF; c.drawRoundRect(mapsOpenRect, 16f, 16f, p) }
+            p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 28f; p.textAlign = Paint.Align.CENTER
+            c.drawText("MAPAS", mapsOpenRect.centerX(), mapsOpenRect.centerY() + 10f, p)
             p.isFakeBoldText = false
         }
         p.textAlign = Paint.Align.LEFT; p.textSize = 24f
@@ -174,12 +190,14 @@ class OnlineApp(
     }
 
     override fun onPointer(x: Float, y: Float, action: Int) {
+        if (mapsPage && maps != null) { maps.onPointer(x, y, action); return }
         val h = hit(x, y)
         hover = h
         if (action != DOWN || h < 0) return
         val cm = cam
         when (h) {
             25 -> camPage = true
+            26 -> mapsPage = true
             30 -> cm?.toggleOn?.invoke()
             31 -> cm?.togglePortrait?.invoke()
             32 -> cm?.bring?.invoke()
