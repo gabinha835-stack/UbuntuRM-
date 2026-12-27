@@ -6,7 +6,7 @@ static Preferences pr;
 
 void storeLoad() {
     pr.begin("dayos", true);
-    S.launcher = pr.getUChar("launcher", 0);
+    S.launcher = pr.getUChar("launcher", 3);   // One UI é o padrão
     S.glass = pr.getUChar("glass", 45);
     S.bright = pr.getUChar("bright", 85);
     S.wall = pr.getUChar("wall", 0);

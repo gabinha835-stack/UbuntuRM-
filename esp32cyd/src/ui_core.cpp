@@ -371,7 +371,8 @@ void uiCloseOverlays() {
 }
 
 void uiInit() {
-    if (S.launcher == 3 && !S.setupDone) { wizActive = true; wizStep = 0; lv_scr_load(buildWizard(0)); }
+    if (bootSplash) { lv_scr_load(buildBoot()); return; }       // 1º: verifica informações, 2º: configuração inicial, 3º: launcher
+    if (!S.setupDone) { wizActive = true; wizStep = 0; lv_scr_load(buildWizard(0)); }
     else lv_scr_load(buildHome());
 }
 

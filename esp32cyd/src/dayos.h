@@ -18,7 +18,7 @@ LV_FONT_DECLARE(font_big_64)
 
 // ---------------------------------------------------------------- configurações salvas
 struct Settings {
-    uint8_t launcher = 0;      // 0 Vidro, 1 Cartões, 2 Tsundere
+    uint8_t launcher = 3;      // 0 Vidro, 1 Cartões, 2 Tsundere, 3 One UI (padrão)
     uint8_t glass = 45;        // 0 cristalino ... 100 fosco
     uint8_t bright = 85;       // 5..100
     uint8_t wall = 0;          // papel de parede (launchers 0 e 1)
@@ -96,6 +96,8 @@ lv_obj_t *appScreen(const char *title);          // tela de app: papel de parede
 // launchers (launchers.cpp)
 lv_obj_t *buildHome();
 lv_obj_t *buildWizard(int step);                 // wizard.cpp: configuração inicial estilo One UI
+lv_obj_t *buildBoot();                           // tela de inicialização (3 s)
+extern bool bootSplash;
 extern bool wizActive;
 extern int wizStep;
 void uiShow(lv_obj_t *scr);                      // troca de tela (apaga a anterior)

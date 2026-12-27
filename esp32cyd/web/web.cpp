@@ -67,9 +67,10 @@ static void loopFn() {
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void web_pointer(int x, int y, int down) { ptrX = x; ptrY = y; ptrDown = down; }
-EMSCRIPTEN_KEEPALIVE void web_boot(int launcher, int setupDone) {
+EMSCRIPTEN_KEEPALIVE void web_boot(int launcher, int setupDone, int splash) {
     S.launcher = (uint8_t)launcher;
     S.setupDone = setupDone != 0;
+    bootSplash = splash != 0;
     wizActive = false;
     lv_obj_t *old = lv_scr_act();
     uiInit();
@@ -79,7 +80,7 @@ EMSCRIPTEN_KEEPALIVE void web_boot(int launcher, int setupDone) {
 }
 
 int main() {
-    S.glass = 45; S.bright = 85; S.ldrInv = false;
+    S.glass = 45; S.bright = 85; S.ldrInv = false; S.launcher = 3; S.setupDone = false;
     lv_init();
     static lv_disp_draw_buf_t db;
     lv_disp_draw_buf_init(&db, dbuf, NULL, 320 * 40);

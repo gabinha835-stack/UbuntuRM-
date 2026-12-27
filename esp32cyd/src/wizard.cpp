@@ -31,14 +31,14 @@ static lv_obj_t *wbtn(lv_obj_t *p, const char *t, int x, int y, int w, int h, lv
     return b;
 }
 
+bool bootSplash = true;
+lv_obj_t *buildBoot();
+static lv_obj_t *buildCheck(const char *what, int ms, int next);
 static void goStep(int s) { wizStep = s; uiShow(buildWizard(s)); }
 static void nextEvt(lv_event_t *) {
-    if (wizStep >= W_STEPS - 1) {
-        S.setupDone = true;
-        storeSave();
-        wizActive = false;
-        uiGoHome();
-    } else goStep(wizStep + 1);
+    static const char *what[W_STEPS] = {"Preparando", "Verificando a conexão", "Verificando a conta", "Verificando a digital", "Finalizando a configuração"};
+    if (wizStep == 0) { goStep(1); return; }
+    uiShow(buildCheck(what[wizStep], wizStep >= W_STEPS - 1 ? 3000 : 2000, wizStep + 1));
 }
 static void prevEvt(lv_event_t *) { if (wizStep > 0) goStep(wizStep - 1); }
 static void wifiBtn(lv_event_t *) { uiOpenWifi(); }
@@ -212,5 +212,90 @@ lv_obj_t *buildWizard(int step) {
         break;
     }
     }
+    return scr;
+}
+
+// ------------------------------------------------------------ esperas "verificando informações"
+static void spin(void *o, int32_t v) { lv_arc_set_rotation((lv_obj_t *)o, v); }
+static lv_obj_t *spinner(lv_obj_t *scr, int cx, int cy, uint32_t col) {
+    lv_obj_t *a = arcRing(scr, cx, cy, 44, 0, 100);
+    lv_obj_set_style_arc_color(a, C(col), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(a, 5, LV_PART_MAIN);
+    lv_anim_t an;
+    lv_anim_init(&an);
+    lv_anim_set_var(&an, a);
+    lv_anim_set_exec_cb(&an, spin);
+    lv_anim_set_values(&an, 0, 360);
+    lv_anim_set_time(&an, 900);
+    lv_anim_set_repeat_count(&an, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&an);
+    return a;
+}
+
+static void checkDone(lv_timer_t *t) {
+    lv_timer_pause(t);
+    int next = (int)(intptr_t)t->user_data;
+    if (next >= W_STEPS) {                 // terminou a configuração
+        S.setupDone = true;
+        storeSave();
+        wizActive = false;
+        uiGoHome();
+    } else goStep(next);
+}
+
+static lv_obj_t *buildCheck(const char *what, int ms, int next) {
+    lv_obj_t *scr = newScreen();
+    lv_obj_set_style_bg_color(scr, C(W_BG), 0);
+    spinner(scr, 160, 96, W_ACC);
+    char b[48];
+    snprintf(b, sizeof b, "%s...", what);
+    labelC(scr, b, &font_pt_18, C(W_TXT), 160, 138, 300);
+    labelC(scr, "Só um instante", &font_pt_14, C(W_SUB), 160, 164, 300);
+    uiTimer(scr, checkDone, ms, (void *)(intptr_t)next);
+    return scr;
+}
+
+// ------------------------------------------------------------ inicialização: verifica informações do sistema
+static lv_obj_t *bootLines[4];
+static int bootShown;
+
+static void bootTick(lv_timer_t *t) {
+    if (bootShown < 4) {
+        lv_obj_clear_flag(bootLines[bootShown], LV_OBJ_FLAG_HIDDEN);
+        bootShown++;
+        if (bootShown == 4) lv_timer_set_period(t, 700);
+        return;
+    }
+    lv_timer_pause(t);
+    if (!S.setupDone) { wizActive = true; wizStep = 0; uiShow(buildWizard(0)); }   // configuração vem antes de tudo
+    else uiGoHome();
+}
+
+lv_obj_t *buildBoot() {
+    lv_obj_t *scr = newScreen();
+    lv_obj_set_style_bg_color(scr, C(0x0B0E1A), 0);
+    spinner(scr, 160, 40, 0x3E91FF);
+    labelC(scr, "Verificando informações...", &font_pt_18, lv_color_white(), 160, 74, 300);
+    char b[64];
+    int h, m, s, wd, md, mo;
+    clockNow(h, m, s, wd, md, mo);
+    String l[4];
+    snprintf(b, sizeof b, "Memória: %u KB livres", (unsigned)(freeBlock() / 1024));
+    l[0] = b;
+    l[1] = String("Tela: ") + DAYOS_DRIVER + " 320x240";
+    l[2] = String("Wi-Fi: ") + netStatusText();
+    snprintf(b, sizeof b, "Hora: %02d:%02d", h, m);
+    l[3] = b;
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *row = box(scr, 40, 110 + i * 24, 260, 20);
+        dotc(row, 6, 10, 8, 0x1FA463);
+        lv_obj_t *t = label(row, l[i].c_str(), &font_pt_14, C(0xC9CEE6), 20, 1);
+        lv_obj_set_width(t, 240);
+        lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+        bootLines[i] = row;
+    }
+    bootShown = 0;
+    uiTimer(scr, bootTick, 560, NULL);
     return scr;
 }

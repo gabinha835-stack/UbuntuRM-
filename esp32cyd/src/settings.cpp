@@ -9,7 +9,6 @@ static void launcherEvt(lv_event_t *e) {
     S.launcher = (uint8_t)(intptr_t)lv_event_get_user_data(e);
     for (int i = 0; i < 4; i++) chipSet(lchip[i], i == S.launcher);
     storeSave();
-    if (S.launcher == 3 && !S.setupDone) { wizActive = true; wizStep = 0; uiShow(buildWizard(0)); return; }
     if (wallRow) { if (uiPink()) lv_obj_add_flag(wallRow, LV_OBJ_FLAG_HIDDEN); else lv_obj_clear_flag(wallRow, LV_OBJ_FLAG_HIDDEN); }
     uiRestyleGlass();
     storeSave();
@@ -119,7 +118,7 @@ static lv_obj_t *buildWifi() {
 }
 void uiOpenWifi() { uiShow(buildWifi()); }
 static void wifiOpen(lv_event_t *) { uiOpenWifi(); }
-static void redoSetup(lv_event_t *) { S.setupDone = false; S.launcher = 3; storeSave(); wizActive = true; wizStep = 0; uiShow(buildWizard(0)); }
+static void redoSetup(lv_event_t *) { S.setupDone = false; storeSave(); wizActive = true; wizStep = 0; uiShow(buildWizard(0)); }
 
 // ---------------------------------------------------------------- tela principal
 static lv_obj_t *row(lv_obj_t *p, int y, int h) { return glassPanel(p, 10, y, 300, h, 16, false); }
