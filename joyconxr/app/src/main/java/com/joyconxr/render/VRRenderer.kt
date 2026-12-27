@@ -32,6 +32,7 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var firstPerson = true
     @Volatile var poseProvider: (() -> Pair<HandPose, HandPose>)? = null
     @Volatile var dock: Dock? = null
+    @Volatile var computer: com.joyconxr.dock.WorldComputer? = null
     /** true enquanto a tela do celular está sendo tocada (clique do ponteiro do dock). */
     @Volatile var tapDown = false
     /** Posição normalizada da palma na imagem da câmera (x,y), sem filtro adicional. */
@@ -215,6 +216,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         gl.box(w, model, 7f, 0.06f, 7f, 0.16f, 0.30f, 0.46f, 1f)
         Matrix.translateM(model, 0, 0f, 0.04f, 0f)
         gl.box(w, model, 2.2f, 0.05f, 2.2f, 0.95f, 0.72f, 0.22f, 1f)
+        if (!refl) drawComputer(w)
         // colunas ao redor
         for (i in 0 until 12) {
             val a = i * (Math.PI * 2 / 12)
@@ -235,6 +237,110 @@ class VRRenderer : GLSurfaceView.Renderer {
             Matrix.rotateM(model, 0, (t * 40 + i * 30).toFloat(), 0.3f, 1f, 0.2f)
             gl.box(w, model, 0.5f, 0.5f, 0.5f, 0.9f, 0.4f + 0.1f * i, 0.8f - 0.15f * i, 1f)
         }
+    }
+
+
+    // ---- computador no meio da praça (painel de salas/códigos do VR Chat)
+    private var compTex = 0
+    private var compYaw = 0f
+    private var compDown = false
+    private var compHit = false
+    private var compHx = 0f
+    private var compHy = 0f
+    private var compLastPx = -100f
+    private var compLastPy = -100f
+    private val compM = FloatArray(16)
+    private val compM2 = FloatArray(16)
+    private val compW = FloatArray(16)
+    private val compInv = FloatArray(16)
+    private val compRo = FloatArray(3)
+    private val compRd = FloatArray(3)
+    private val compV4 = FloatArray(4)
+    private val compL = FloatArray(4)
+
+    /** Centro da tela no mundo: em cima da plataforma amarela, virada para você, levemente inclinada. */
+    private fun compScreenModel(out: FloatArray) {
+        Matrix.setIdentityM(out, 0)
+        Matrix.translateM(out, 0, COMP_X, FLOOR_Y + 1.30f, COMP_Z)
+        Matrix.rotateM(out, 0, compYaw, 0f, 1f, 0f)
+        Matrix.rotateM(out, 0, -12f, 1f, 0f, 0f)
+    }
+
+    private fun compPoint(inv: FloatArray, v: FloatArray, w: Float) {
+        compV4[0] = v[0]; compV4[1] = v[1]; compV4[2] = v[2]; compV4[3] = w
+        Matrix.multiplyMV(compL, 0, inv, 0, compV4, 0)
+    }
+
+    private fun drawComputer(w: FloatArray) {
+        val c = computer ?: return
+        if (compTex == 0) compTex = gl.createTexture()
+        c.surface.consume { gl.uploadTexture(compTex, it) }
+        val top = FLOOR_Y + 0.095f
+        // pedestal e teclado (giram para ficar de frente para você)
+        Matrix.setIdentityM(compM2, 0)
+        Matrix.translateM(compM2, 0, COMP_X, top + 0.5f, COMP_Z)
+        Matrix.rotateM(compM2, 0, compYaw, 0f, 1f, 0f)
+        gl.box(w, compM2, 0.45f, 1.0f, 0.32f, 0.10f, 0.12f, 0.18f, 1f)
+        Matrix.setIdentityM(compM2, 0)
+        Matrix.translateM(compM2, 0, COMP_X, top + 0.02f, COMP_Z)
+        Matrix.rotateM(compM2, 0, compYaw, 0f, 1f, 0f)
+        gl.box(w, compM2, 0.9f, 0.04f, 0.6f, 0.07f, 0.08f, 0.12f, 1f)
+        Matrix.setIdentityM(compM2, 0)
+        Matrix.translateM(compM2, 0, COMP_X, top + 0.96f, COMP_Z)
+        Matrix.rotateM(compM2, 0, compYaw, 0f, 1f, 0f)
+        Matrix.translateM(compM2, 0, 0f, 0f, 0.2f)
+        Matrix.rotateM(compM2, 0, -12f, 1f, 0f, 0f)
+        gl.box(w, compM2, 0.5f, 0.025f, 0.17f, 0.18f, 0.20f, 0.27f, 1f)
+        // monitor
+        compScreenModel(compM)
+        gl.box(w, compM, COMP_W + 0.08f, COMP_H + 0.08f, 0.05f, 0.05f, 0.06f, 0.09f, 1f)
+        Matrix.translateM(compM2, 0, compM, 0, 0f, 0f, 0.028f)
+        gl.texturedQuad(w, compM2, COMP_W, COMP_H, compTex, 1f)
+        if (compHit) {
+            Matrix.translateM(compM2, 0, compM, 0, compHx, compHy, 0.032f)
+            gl.box(w, compM2, 0.025f, 0.025f, 0.004f, 1f, if (compDown) 0.4f else 0.95f, 0.3f, 1f)
+        }
+    }
+
+    private fun updateComputer() {
+        val c = computer ?: return
+        c.enabled = worldMode
+        dockR.extBlock = false; dockR.extRayLen = 0f
+        compHit = false
+        if (!worldMode) { if (compDown) { c.postPointer(compLastPx, compLastPy, com.joyconxr.dock.PanelApp.UP); compDown = false }; return }
+        // a tela gira devagar para ficar de frente para você
+        val want = Math.toDegrees(Math.atan2((rigX - COMP_X).toDouble(), (rigZ - COMP_Z).toDouble())).toFloat()
+        val diff = ((want - compYaw + 540f) % 360f) - 180f
+        compYaw += diff.coerceIn(-5f, 5f)
+        if (!dockR.hasRayNow()) { if (compDown) { c.postPointer(compLastPx, compLastPy, com.joyconxr.dock.PanelApp.UP); compDown = false }; return }
+        compScreenModel(compM)
+        worldMatrixInto(compW)
+        Matrix.multiplyMM(compM2, 0, compW, 0, compM, 0)
+        Matrix.invertM(compInv, 0, compM2, 0)
+        dockR.rayInto(compRo, compRd)
+        compPoint(compInv, compRo, 1f); val ox = compL[0]; val oy = compL[1]; val oz = compL[2]
+        compPoint(compInv, compRd, 0f); val dx = compL[0]; val dy = compL[1]; val dz = compL[2]
+        var px = -1f; var py = -1f; var t = -1f
+        if (dz < -1e-4f) {
+            t = -oz / dz
+            if (t in 0.02f..4f) {
+                val x = ox + dx * t; val y = oy + dy * t
+                val u = x / COMP_W + 0.5f; val v = 0.5f - y / COMP_H
+                if (u in 0f..1f && v in 0f..1f) {
+                    compHit = true; compHx = x; compHy = y
+                    px = u * com.joyconxr.dock.DockLayout.WIN_PX_W; py = v * com.joyconxr.dock.DockLayout.WIN_PX_H
+                }
+            }
+        }
+        val click = dockR.lastClick
+        if (compHit) { dockR.extBlock = true; dockR.extRayLen = t }
+        val A = com.joyconxr.dock.PanelApp
+        if (compHit && click && !compDown) { compDown = true; compLastPx = px; compLastPy = py; c.postPointer(px, py, A.DOWN) }
+        else if (compDown && click) {
+            if (compHit) { compLastPx = px; compLastPy = py }
+            c.postPointer(compLastPx, compLastPy, A.MOVE)
+        } else if (compDown && !click) { c.postPointer(compLastPx, compLastPy, A.UP); compDown = false }
+        else if (compHit && (Math.abs(px - compLastPx) > 1f || Math.abs(py - compLastPy) > 1f)) { compLastPx = px; compLastPy = py; c.postPointer(px, py, A.HOVER) }
     }
 
     // ---- modo online / passthrough
@@ -376,6 +482,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         passActive = showPass && passTex != 0
 
+        updateComputer()
         updateCamera(head,
             poses?.first?.buttons?.pressed(JoyConButtons.ZL or JoyConButtons.L) == true,
             poses?.second?.buttons?.pressed(JoyConButtons.ZR or JoyConButtons.R) == true)
@@ -893,6 +1000,10 @@ class VRRenderer : GLSurfaceView.Renderer {
 
     companion object {
         const val FLOOR_Y = -1.2f
+        const val COMP_X = 0f
+        const val COMP_Z = 0f
+        const val COMP_W = 1.2f
+        const val COMP_H = 0.675f
         /** Plano do espelho do mundo VR (parede em z = -8, voltada para +Z). */
         const val MIRROR_Z = -8f
         const val IPD = 0.063f

@@ -61,6 +61,16 @@ class DockRenderer(private val gl: GlDraw) {
     @Volatile var handDirectionLeft: FloatArray? = null
     @Volatile var handDirectionRight: FloatArray? = null
 
+    /** Para o computador do mundo: raio atual, clique atual e bloqueio do menu quando o raio está na tela dele. */
+    @Volatile var lastClick = false
+    @Volatile var extBlock = false
+    @Volatile var extRayLen = 0f
+    fun hasRayNow() = hasRay
+    fun rayInto(origin: FloatArray, dir: FloatArray) {
+        origin[0] = o[0]; origin[1] = o[1]; origin[2] = o[2]
+        dir[0] = d[0]; dir[1] = d[1]; dir[2] = d[2]
+    }
+
     private val uv = FloatArray(2)
     private val model = FloatArray(16)
     private val ident = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
@@ -167,6 +177,7 @@ class DockRenderer(private val gl: GlDraw) {
             right.buttons.pressed(JoyConButtons.ZR or JoyConButtons.R or JoyConButtons.A) ||
             left.buttons.pressed(JoyConButtons.ZL or JoyConButtons.L)
 
+        lastClick = ctrlClick || tapDown
         if (!dock.visible && gameMode) {
             hasRay = false; hasHit = false
             if (wasDown && downTarget != Dock.TARGET_NONE) dock.postPointer(downTarget, lastX, lastY, PanelApp.UP)
@@ -181,7 +192,7 @@ class DockRenderer(private val gl: GlDraw) {
             rayLen = 1.5f
             if (wasDown && downTarget != Dock.TARGET_NONE) dock.postPointer(downTarget, lastX, lastY, PanelApp.UP)
             wasDown = false; downTarget = Dock.TARGET_NONE
-            if (ctrlClick && !prevCtrlClick) {
+            if (ctrlClick && !prevCtrlClick && !extBlock) {
                 dock.postOpenApp("models")
                 suppress = true
             }
@@ -304,7 +315,8 @@ class DockRenderer(private val gl: GlDraw) {
 
         if (hasRay) {
             seg[0] = o[0]; seg[1] = o[1]; seg[2] = o[2]
-            seg[3] = o[0] + d[0] * rayLen; seg[4] = o[1] + d[1] * rayLen; seg[5] = o[2] + d[2] * rayLen
+            val rl = if (extRayLen > 0f) extRayLen else rayLen
+            seg[3] = o[0] + d[0] * rl; seg[4] = o[1] + d[1] * rl; seg[5] = o[2] + d[2] * rl
             if (dock.visible) gl.lines(vp, ident, seg, 6, 1f, 0.95f, 0.4f, 0.9f, 2f)
             else gl.lines(vp, ident, seg, 6, 0.6f, 0.85f, 1f, 0.6f, 2f)
         }

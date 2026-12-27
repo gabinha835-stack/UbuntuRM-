@@ -279,6 +279,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var baseR: Quaternion? = null
 
     private val ui = Handler(Looper.getMainLooper())
+    private var worldComputer: com.joyconxr.dock.WorldComputer? = null
     private val hudTick = object : Runnable {
         override fun run() {
             watchCamera()
@@ -437,6 +438,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setStereo(true, quiet = true)               // já abre no modo VR Box (sem a tela de início)
         if (savedInstanceState == null) showIntro()
         renderer.dock = dk
+        val wc = com.joyconxr.dock.WorldComputer(
+            OnlineApp(
+                true, onlineSession, onlineCfg,
+                { startOnline(true) }, { stopOnline() },
+                { saveOnlineCfg() }, { showNameDialog() },
+                { toggleSolo() }, { renderer.worldMode && onlineSession.state == OnlineSession.State.IDLE },
+                camControls, { renderer.recOn }, { renderer.recMs }, { toggleRecording() }
+            ), ui)
+        wc.start()
+        worldComputer = wc
+        renderer.computer = wc
         (prefs.getString("vrmFile", "") ?: "").takeIf { it.isNotEmpty() && java.io.File(vrmDir(), it).exists() }?.let { selectVrm(it) }
         bodyArms = prefs.getBoolean("bodyArms", true)
         bodyState.smoothLevel = prefs.getInt("bodySmooth", 2).coerceIn(0, 3)
@@ -2157,6 +2169,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         try { tvPresentation?.dismiss() } catch (_: Throwable) {}
         renderer.extSurface = null
         dock?.stop()
+        worldComputer?.stop()
         cameraSource?.stop()
         renderer.game.release()
         renderer.arcade.release()
