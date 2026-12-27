@@ -376,7 +376,9 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
         passActive = showPass && passTex != 0
 
-        updateCamera()
+        updateCamera(head,
+            poses?.first?.buttons?.pressed(JoyConButtons.ZL or JoyConButtons.L) == true,
+            poses?.second?.buttons?.pressed(JoyConButtons.ZR or JoyConButtons.R) == true)
         if (camOn) {
             val tNs = System.nanoTime()
             if (tNs - camLastNs > 60_000_000L) { camLastNs = tNs; renderCamPreview(head) }
@@ -471,18 +473,25 @@ class VRRenderer : GLSurfaceView.Renderer {
         GLES20.glViewport(0, 0, width, height)
     }
 
-    // ---- câmera do mundo: uma câmera na mão (ou num tripé) com tela de pré-visualização; a gravação pode sair dela
+    // ---- câmera do mundo: um objeto solto que você pega (pinça perto dela), leva a qualquer lugar e solta; a tela de pré-visualização fica na mão esquerda; a gravação pode sair dela
     @Volatile var camOn = false
+    private val CAM_GRAB_DIST = 0.30f
     @Volatile var camPortrait = false          // em pé (9:16); falso = deitado (16:9)
-    @Volatile var camFixed = false             // tripé: fica parada no mundo
-    @Volatile var camHand = 1                  // 0 esquerda, 1 direita
-    @Volatile var camLevel = true              // horizonte nivelado
-    @Volatile private var camFixReq = 0        // 1 = prender, 2 = soltar (tratado na thread GL)
+    @Volatile var camLevel = true              // horizonte nivelado ao soltar
+    @Volatile private var camBringReq = 0      // 1 = trazer para a sua frente, 2 = virar para você (tratado na thread GL)
+    @Volatile var camGrab = 0                  // 0 solta, 1 mão perto (dá para pegar), 2 segurando
+    private var camPlaced = false
+    private var camHeld = 0                    // 0 ninguém, 1 mão esquerda, 2 mão direita
+    private val camOff = FloatArray(16)
+    private val camInv = FloatArray(16)
+    private var prevCamPinchL = false
+    private var prevCamPinchR = false
     @Volatile var recFromCam = false
         private set
     @Volatile var recW = 1280
     @Volatile var recH = 720
-    fun requestCamFix(fix: Boolean) { camFixReq = if (fix) 1 else 2 }
+    fun requestCamBring() { camBringReq = 1 }
+    fun requestCamSelfie() { camBringReq = 2 }
     private val camModel = FloatArray(16)
     private val camView = FloatArray(16)
     private val camWorld = FloatArray(16)
@@ -504,32 +513,65 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    private fun camFromHand(h: FloatArray) {
-        if (camLevel) {
-            val fx = -h[8]; val fy = -h[9]; val fz = -h[10]
-            if (Math.abs(fy) < 0.97f) {
-                Matrix.setLookAtM(camTmp, 0, h[12], h[13], h[14], h[12] + fx, h[13] + fy, h[14] + fz, 0f, 1f, 0f)
-                Matrix.invertM(camModel, 0, camTmp, 0)
-                return
-            }
-        }
-        System.arraycopy(h, 0, camModel, 0, 16)
+    private fun camLookAt(ex: Float, ey: Float, ez: Float, tx: Float, ty: Float, tz: Float) {
+        Matrix.setLookAtM(camTmp, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
+        Matrix.invertM(camModel, 0, camTmp, 0)
     }
 
-    private fun updateCamera() {
-        if (!camOn && !recFromCam) return
-        val hand = if (camHand == 0) modelL else modelR
+    /** Ao soltar: tira a inclinação lateral (horizonte nivelado), se ligado. */
+    private fun levelCamModel() {
+        if (!camLevel) return
+        val fx = -camModel[8]; val fy = -camModel[9]; val fz = -camModel[10]
+        if (Math.abs(fy) < 0.97f) camLookAt(camModel[12], camModel[13], camModel[14], camModel[12] + fx, camModel[13] + fy, camModel[14] + fz)
+    }
+
+    private fun handDist(h: FloatArray): Float {
+        val dx = h[12] - camModel[12]; val dy = h[13] - camModel[13]; val dz = h[14] - camModel[14]
+        return Math.sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
+    }
+
+    private fun camGrabBy(k: Int, hand: FloatArray) {
+        Matrix.invertM(camTmp, 0, hand, 0)
+        Matrix.multiplyMM(camOff, 0, camTmp, 0, camModel, 0)
+        camHeld = k
+    }
+
+    private fun updateCamera(head: FloatArray, pinchL: Boolean, pinchR: Boolean) {
+        val edgeL = pinchL && !prevCamPinchL
+        val edgeR = pinchR && !prevCamPinchR
+        prevCamPinchL = pinchL; prevCamPinchR = pinchR
+        if (!camOn && !recFromCam) { camHeld = 0; camGrab = 0; return }
         worldMatrixInto(camTmp2)
-        val req = camFixReq
-        if (req == 1) {
-            camFromHand(hand)
-            val inv = FloatArray(16)
-            Matrix.invertM(inv, 0, camTmp2, 0)
-            Matrix.multiplyMM(camWorld, 0, inv, 0, camModel, 0)
-            camFixed = true
-        } else if (req == 2) camFixed = false
-        camFixReq = 0
-        if (camFixed) Matrix.multiplyMM(camModel, 0, camTmp2, 0, camWorld, 0) else camFromHand(hand)
+        Matrix.invertM(camInv, 0, camTmp2, 0)
+        val req = camBringReq
+        camBringReq = 0
+        val hx = head[12]; val hy = head[13]; val hz = head[14]
+        if (camPlaced && camHeld == 0) Matrix.multiplyMM(camModel, 0, camTmp2, 0, camWorld, 0)
+        var save = false
+        if (!camPlaced || req == 1) {          // coloca à sua frente, virada para você
+            var fx = -head[8]; var fz = -head[10]
+            val n = Math.sqrt((fx * fx + fz * fz).toDouble()).toFloat()
+            if (n < 0.1f) { fx = 0f; fz = -1f } else { fx /= n; fz /= n }
+            camLookAt(hx + fx * 1.2f, hy - 0.1f, hz + fz * 1.2f, hx, hy, hz)
+            camPlaced = true; camHeld = 0; save = true
+        } else if (req == 2 && camHeld == 0) {   // gira no lugar para olhar para você
+            camLookAt(camModel[12], camModel[13], camModel[14], hx, hy, hz)
+            save = true
+        }
+        if (camHeld == 0) {
+            val dl = handDist(modelL); val dr = handDist(modelR)
+            camGrab = if (minOf(dl, dr) < CAM_GRAB_DIST) 1 else 0
+            if (edgeL && dl < CAM_GRAB_DIST && dl <= dr) camGrabBy(1, modelL)
+            else if (edgeR && dr < CAM_GRAB_DIST) camGrabBy(2, modelR)
+        }
+        if (camHeld != 0) {
+            val hand = if (camHeld == 1) modelL else modelR
+            val pin = if (camHeld == 1) pinchL else pinchR
+            if (pin) { Matrix.multiplyMM(camModel, 0, hand, 0, camOff, 0); camGrab = 2 }
+            else { levelCamModel(); camHeld = 0; camGrab = 0 }
+            save = true
+        }
+        if (save) Matrix.multiplyMM(camWorld, 0, camInv, 0, camModel, 0)
         Matrix.invertM(camView, 0, camModel, 0)
     }
 
@@ -594,14 +636,17 @@ class VRRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    /** Corpo da câmera: na mão, ou num tripé quando presa. */
+    /** Corpo da câmera, solto no mundo: azul = dá para pegar (pinça), verde = você está segurando. Quando parada, fica num tripé. */
     private fun drawCameraBody() {
-        gl.box(vp, camModel, 0.10f, 0.06f, 0.07f, 0.12f, 0.12f, 0.14f, 1f)
+        val r = when (camGrab) { 1 -> 0.15f; 2 -> 0.10f; else -> 0.12f }
+        val g = when (camGrab) { 1 -> 0.35f; 2 -> 0.55f; else -> 0.12f }
+        val b = when (camGrab) { 1 -> 0.70f; 2 -> 0.25f; else -> 0.14f }
+        gl.box(vp, camModel, 0.10f, 0.06f, 0.07f, r, g, b, 1f)
         Matrix.translateM(camTmp, 0, camModel, 0, 0f, 0f, -0.05f)
         gl.box(vp, camTmp, 0.04f, 0.04f, 0.035f, 0.02f, 0.02f, 0.03f, 1f)
         Matrix.translateM(camTmp, 0, camModel, 0, 0.035f, 0.036f, 0f)
         gl.box(vp, camTmp, 0.012f, 0.012f, 0.012f, if (recFromCam) 1f else 0.2f, 0.1f, 0.1f, 1f)
-        if (camFixed) {
+        if (camGrab != 2) {
             val y = camModel[13]; val hgt = y - FLOOR_Y
             if (hgt > 0.05f) {
                 Matrix.setIdentityM(camTmp, 0)

@@ -448,7 +448,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.recorderFactory = { SceneRecorder(applicationContext, micOn && hasMicPermission(), renderer.recW, renderer.recH) }
         renderer.camPortrait = prefs.getBoolean("camPortrait", false)
         renderer.camLevel = prefs.getBoolean("camLevel", true)
-        renderer.camHand = if (prefs.getBoolean("camHandL", false)) 0 else 1
         micOn = prefs.getBoolean("recMic", true); renderer.recMuted = !micOn
         renderer.onRecEvent = { m -> recMsg = m; toast(m) }
         renderer.onPlusClick = {
@@ -1461,14 +1460,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (renderer.recOn) { toast("Pare a gravação para desligar a câmera."); return }
         val on = !renderer.camOn
         renderer.camOn = on
-        if (!on) renderer.requestCamFix(false)
-        toast(if (on) "Câmera ligada: a tela dela está sobre a mão esquerda." else "Câmera desligada.")
+        if (on) renderer.requestCamBring()
+        toast(if (on) "Câmera ligada, na sua frente. Pegue com a pinça (ZL/ZR) perto dela e leve para onde quiser." else "Câmera desligada.")
     }
 
     private val camControls: CameraControls by lazy {
         CameraControls({ renderer.camOn }, { toggleCam() }, { renderer.camPortrait }, { camSetting { renderer.camPortrait = !renderer.camPortrait; "camPortrait" to renderer.camPortrait } },
-                                { renderer.camFixed }, { renderer.requestCamFix(!renderer.camFixed); if (!renderer.camOn) toast("Ligue a câmera primeiro.") },
-                                { renderer.camHand }, { camSetting { renderer.camHand = 1 - renderer.camHand; "camHandL" to (renderer.camHand == 0) } },
+                                { if (renderer.camOn) renderer.requestCamBring() else toast("Ligue a câmera primeiro.") },
+                                { if (renderer.camOn) renderer.requestCamSelfie() else toast("Ligue a câmera primeiro.") },
                                 { renderer.camLevel }, { camSetting { renderer.camLevel = !renderer.camLevel; "camLevel" to renderer.camLevel } })
     }
 

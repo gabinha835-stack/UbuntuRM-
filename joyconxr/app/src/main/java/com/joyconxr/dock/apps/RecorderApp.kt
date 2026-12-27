@@ -6,12 +6,12 @@ import android.graphics.Paint
 import android.graphics.RectF
 import com.joyconxr.dock.PanelApp
 
-/** Controles da câmera do mundo (a câmera na mão/tripé que grava em pé ou deitado). */
+/** Controles da câmera do mundo (a câmera solta no mundo, que você pega e posiciona, e que grava em pé ou deitado). */
 class CameraControls(
     val on: () -> Boolean, val toggleOn: () -> Unit,
     val portrait: () -> Boolean, val togglePortrait: () -> Unit,
-    val fixed: () -> Boolean, val toggleFixed: () -> Unit,
-    val hand: () -> Int, val toggleHand: () -> Unit,
+    val bring: () -> Unit,          // traz a câmera para a sua frente
+    val selfie: () -> Unit,         // gira a câmera no lugar para olhar para você
     val level: () -> Boolean, val toggleLevel: () -> Unit
 )
 
@@ -69,8 +69,8 @@ class RecorderApp(
         val labels = listOf(
             if (camOn) "CÂMERA: LIGADA" else "CÂMERA: DESLIGADA",
             if (cam.portrait()) "EM PÉ (9:16)" else "DEITADO (16:9)",
-            if (cam.fixed()) "SOLTAR (NA MÃO)" else "PRENDER (TRIPÉ)",
-            if (cam.hand() == 0) "MÃO: ESQUERDA" else "MÃO: DIREITA",
+            "TRAZER A CÂMERA",
+            "VIRAR PRA MIM",
             if (cam.level()) "HORIZONTE: NIVELADO" else "HORIZONTE: LIVRE"
         )
         for ((i, r) in camBtns.withIndex()) {
@@ -82,8 +82,8 @@ class RecorderApp(
             centerText(c, labels[i], r.centerX(), r.centerY(), p); p.isFakeBoldText = false
         }
         p.textAlign = Paint.Align.LEFT; p.textSize = 20f; p.color = 0xFFB8C4E0.toInt()
-        c.drawText("A tela da câmera aparece sobre a mão esquerda. Mova a mão da câmera para mostrar outros ângulos.", 400f, 490f, p)
-        c.drawText("Prender deixa a câmera parada no mundo. Escolha o formato antes de gravar.", 400f, 516f, p)
+        c.drawText("A câmera fica solta no mundo: segure ZL/ZR (pinça) perto dela, leve para onde quiser e solte.", 400f, 490f, p)
+        c.drawText("A tela de pré-visualização fica sobre a mão esquerda. Escolha o formato antes de gravar.", 400f, 516f, p)
         val m = lastMessage()
         if (m.isNotEmpty()) { p.textSize = 22f; p.color = 0xFF86EFAC.toInt(); centerText(c, m.take(80), w / 2f, 540f, p) }
     }
@@ -97,8 +97,8 @@ class RecorderApp(
         when (hoverCam) {
             0 -> cam.toggleOn()
             1 -> cam.togglePortrait()
-            2 -> cam.toggleFixed()
-            3 -> cam.toggleHand()
+            2 -> cam.bring()
+            3 -> cam.selfie()
             4 -> cam.toggleLevel()
         }
     }

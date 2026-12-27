@@ -70,13 +70,13 @@ class OnlineApp(
         p.textAlign = Paint.Align.LEFT; p.color = Color.WHITE; p.isFakeBoldText = true; p.textSize = 44f
         c.drawText("CÂMERA DO MUNDO", 40f, 64f, p)
         p.isFakeBoldText = false; p.textSize = 22f; p.color = 0xFFB8C4E0.toInt()
-        c.drawText("A tela da câmera fica sobre a mão esquerda. Mova a mão da câmera para mostrar outros ângulos.", 40f, 100f, p)
+        c.drawText("A câmera fica solta: segure ZL/ZR (pinça) perto dela, leve para onde quiser e solte. A tela dela fica na mão esquerda.", 40f, 100f, p)
         val on = cm.on(); val rec = isRecording()
         val labels = listOf(
             if (on) "CÂMERA: LIGADA" else "CÂMERA: DESLIGADA",
             if (cm.portrait()) "EM PÉ (9:16)" else "DEITADO (16:9)",
-            if (cm.fixed()) "SOLTAR (NA MÃO)" else "PRENDER (TRIPÉ)",
-            if (cm.hand() == 0) "MÃO: ESQUERDA" else "MÃO: DIREITA",
+            "TRAZER A CÂMERA",
+            "VIRAR PRA MIM",
             if (cm.level()) "HORIZONTE: NIVELADO" else "HORIZONTE: LIVRE",
             if (rec) "■  PARAR" else "●  GRAVAR",
             "VOLTAR"
@@ -182,8 +182,8 @@ class OnlineApp(
             25 -> camPage = true
             30 -> cm?.toggleOn?.invoke()
             31 -> cm?.togglePortrait?.invoke()
-            32 -> cm?.toggleFixed?.invoke()
-            33 -> cm?.toggleHand?.invoke()
+            32 -> cm?.bring?.invoke()
+            33 -> cm?.selfie?.invoke()
             34 -> cm?.toggleLevel?.invoke()
             35 -> onRecord()
             36 -> camPage = false
