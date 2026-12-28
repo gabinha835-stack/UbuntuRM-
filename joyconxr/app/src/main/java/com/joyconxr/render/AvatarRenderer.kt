@@ -163,6 +163,11 @@ class AvatarRenderer(private val gl: GlDraw) {
         if (others) for ((_, v) in views) if (v.init && v.sz > planeZ + 0.3f) drawOne(vp, v, true, vx, vz)
     }
 
+    /** Meu avatar no lugar onde estou no mundo (usado só na câmera/gravação, para eu aparecer no vídeo). */
+    fun drawSelf(vp: FloatArray) {
+        drawOne(vp, selfView, true, selfView.sx, selfView.sz, false)
+    }
+
     /** [worldMode]: avatares ficam onde estão no mundo virtual; senão, na nossa frente (realidade mista). [vx],[vz]: onde estamos. */
     fun draw(vp: FloatArray, worldMode: Boolean, vx: Float, vz: Float) {
         for ((_, v) in views) if (v.init) drawOne(vp, v, worldMode, vx, vz)

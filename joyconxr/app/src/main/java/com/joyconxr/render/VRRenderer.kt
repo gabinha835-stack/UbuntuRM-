@@ -1013,6 +1013,7 @@ class VRRenderer : GLSurfaceView.Renderer {
         game.drawWorld(gl, vp)
         arcade.drawWorld(gl, vp)
         if (online != null) avatars?.draw(vpW, worldMode, if (worldMode) rigX else 0f, if (worldMode) rigZ else 0f)
+        if (camRender && worldMode) avatars?.drawSelf(vpW)
         if (worldMode && mirrorOn) {
             avatars?.drawReflected(vpRefl, rigX, 2f * MIRROR_Z - rigZ, MIRROR_Z, online != null)
             drawMirrorGlass(vpW)
