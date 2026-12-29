@@ -37,6 +37,7 @@ class AppCatalog(
         AppMeta("maps", "Crie mapas para o VR Chat (modelos ou blocos) e compartilhe com a sala.", "Social", true),
         AppMeta("avatars", "Seus avatares .vrm para o espelho do VR Chat.", "Social", true),
         AppMeta("saber", "Beat Saber com sabres no lugar dos controles.", "Jogos", true),
+        AppMeta("emrd", "Instale e jogue jogos .emrd (Lua), como o Gorilla Tag MR.", "Jogos", true),
         AppMeta("pong", "Pong.", "Jogos", true),
         AppMeta("fruits", "Ninja de frutas: corte com a espada, fuja das bombas.", "Jogos", true),
         AppMeta("tennis", "Tênis de mesa contra o computador.", "Jogos", true),

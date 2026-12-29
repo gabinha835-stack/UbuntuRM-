@@ -33,6 +33,7 @@ class VRRenderer : GLSurfaceView.Renderer {
     @Volatile var poseProvider: (() -> Pair<HandPose, HandPose>)? = null
     @Volatile var dock: Dock? = null
     @Volatile var computer: com.joyconxr.dock.WorldComputer? = null
+    @Volatile var emrd: com.joyconxr.emrd.EmrdRuntime? = null
     /** true enquanto a tela do celular está sendo tocada (clique do ponteiro do dock). */
     @Volatile var tapDown = false
     /** Posição normalizada da palma na imagem da câmera (x,y), sem filtro adicional. */
@@ -209,6 +210,7 @@ class VRRenderer : GLSurfaceView.Renderer {
     private var mapGhostOn = false
     private var mapPrevPlace = false
     private var mapPrevRemove = false
+    private val emW = FloatArray(16); private val emInv = FloatArray(16); private val emT = FloatArray(16)
     private val mapInv = FloatArray(16)
     private val mapRo = FloatArray(4)
     private val mapRd = FloatArray(4)
@@ -572,7 +574,8 @@ class VRRenderer : GLSurfaceView.Renderer {
             sess.publish(head, modelL, lv, modelR, rv)
             avatars?.update(sess, frameDt)
         }
-        val showPass = passthroughOn && (stereo || firstPerson) && !worldMode && !gameClean
+        val emrdHide = emrd?.let { it.state == "rodando" && it.hideBackground } == true
+        val showPass = passthroughOn && (stereo || firstPerson) && !worldMode && !gameClean && !emrdHide
         if (showPass) {
             synchronized(passLock) {
                 val b = passBmp
@@ -588,6 +591,17 @@ class VRRenderer : GLSurfaceView.Renderer {
 
         updateComputer()
         updateMapEditor(poses)
+        emrd?.let { e ->
+            val inp = e.input
+            worldMatrixInto(emW); Matrix.invertM(emInv, 0, emW, 0)
+            Matrix.multiplyMM(emT, 0, emInv, 0, head, 0); e.feedPose(emT, inp.headPos, inp.headQuat)
+            Matrix.multiplyMM(emT, 0, emInv, 0, modelL, 0); e.feedPose(emT, inp.lPos, inp.lQuat)
+            Matrix.multiplyMM(emT, 0, emInv, 0, modelR, 0); e.feedPose(emT, inp.rPos, inp.rQuat)
+            inp.lOk = poses?.first?.let { it.positionValid || it.orientationValid } == true
+            inp.rOk = poses?.second?.let { it.positionValid || it.orientationValid } == true
+            inp.lGrab = poses?.first?.buttons?.pressed(JoyConButtons.ZL or JoyConButtons.L) == true
+            inp.rGrab = poses?.second?.buttons?.pressed(JoyConButtons.ZR or JoyConButtons.R) == true
+        }
         updateCamera(head,
             poses?.first?.buttons?.pressed(JoyConButtons.ZL or JoyConButtons.L) == true,
             poses?.second?.buttons?.pressed(JoyConButtons.ZR or JoyConButtons.R) == true)
@@ -1012,6 +1026,7 @@ class VRRenderer : GLSurfaceView.Renderer {
 
         game.drawWorld(gl, vp)
         arcade.drawWorld(gl, vp)
+        emrd?.draw(gl, vpW, vp, head)
         if (online != null) avatars?.draw(vpW, worldMode, if (worldMode) rigX else 0f, if (worldMode) rigZ else 0f)
         if (camRender && worldMode) avatars?.drawSelf(vpW)
         if (worldMode && mirrorOn) {

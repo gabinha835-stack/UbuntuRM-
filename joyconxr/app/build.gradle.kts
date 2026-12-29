@@ -68,6 +68,9 @@ dependencies {
     // OpenCV oficial no Maven Central (>= 4.9.0)
     implementation("org.opencv:opencv:4.9.0")
 
+    // Lua (LuaJ, Java puro) para os jogos .emrd
+    implementation("org.luaj:luaj-jse:3.0.1")
+
     // Shizuku: acesso de shell (ADB) sem root, usado para ler dispositivos de entrada
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")

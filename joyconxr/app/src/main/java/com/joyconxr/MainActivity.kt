@@ -176,6 +176,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var frameCount = 0
     private var previewMat: Mat? = null
     private val onlineSession = OnlineSession()
+    private val emrdPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) emrdCtl.installFrom { contentResolver.openInputStream(uri) }
+    }
+    private val emrdCtl: com.joyconxr.emrd.EmrdController by lazy {
+        com.joyconxr.emrd.EmrdController(this, com.joyconxr.emrd.EmrdStore(java.io.File(filesDir, "emrd")), renderer,
+            { runOnUiThread { emrdPicker.launch(arrayOf("*/*")) } }, { m -> toast(m) })
+    }
     private val mapCtl: com.joyconxr.world.MapController by lazy {
         com.joyconxr.world.MapController(
             com.joyconxr.world.MapStore(java.io.File(filesDir, "maps")), renderer, onlineSession, { m -> toast(m) },
@@ -424,6 +431,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 RecorderApp({ renderer.recOn }, { renderer.recMs }, { recMsg }, { micOn }, { toggleMic() }, { toggleRecording() },
                     camControls),
                 PongApp(),
+                com.joyconxr.dock.apps.EmrdApp(emrdCtl),
                 ArcadeApp("fruits", "Ninja de Frutas", 0xFFF97316.toInt(), "F", ArcadeGames.FRUIT, "NINJA DE FRUTAS",
                     listOf("O controle vira uma espada: corte as frutas com um golpe rápido.", "Bombas tiram vida; fruta que cai também. Você tem 3 vidas."),
                     renderer.arcade, { lv -> playArcade(ArcadeGames.FRUIT, lv) }, { renderer.arcade.requestStop() }),
@@ -2185,6 +2193,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderer.extSurface = null
         dock?.stop()
         worldComputer?.stop()
+        emrdCtl.stop()
         cameraSource?.stop()
         renderer.game.release()
         renderer.arcade.release()
