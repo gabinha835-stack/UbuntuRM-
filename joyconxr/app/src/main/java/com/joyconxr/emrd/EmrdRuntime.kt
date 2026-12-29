@@ -16,7 +16,7 @@ import org.luaj.vm2.Varargs
 import org.luaj.vm2.compiler.LuaC
 import org.luaj.vm2.lib.BaseLib
 import org.luaj.vm2.lib.Bit32Lib
-import org.luaj.vm2.lib.JseMathLib
+import org.luaj.vm2.lib.jse.JseMathLib
 import org.luaj.vm2.lib.ResourceFinder
 import org.luaj.vm2.lib.StringLib
 import org.luaj.vm2.lib.TableLib
